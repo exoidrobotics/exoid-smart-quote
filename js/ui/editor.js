@@ -195,7 +195,7 @@ function editor(q) {
     const groups = [];
     q.systems.forEach((x, i) => { const c = (x.category || '').trim(); const g = c ? groups.find((y) => y.name.toLowerCase() === c.toLowerCase()) : (groups.length && !groups[groups.length - 1].name ? groups[groups.length - 1] : null); if (g) g.items.push([x, i]); else groups.push({ name: c, items: [[x, i]] }); });
     const anyNamed = groups.some((g) => g.name);
-    const tiles = groups.map((g) => h('div', { class: 'tilegroup' }, !g.name && anyNamed ? h('h3', null, 'Systems') : null, g.name ? h('div', { class: 'row between' }, h('h3', null, g.name), ro() ? null : h('button', { class: 'btn-sm btn-ghost', onclick: () => { const all = g.items.every(([x]) => x.enabled); g.items.forEach(([x]) => { x.enabled = !all; }); markDirty(); drawBody(); } }, g.items.every(([x]) => x.enabled) ? 'Untick group' : 'Tick group')) : null,
+    const tiles = groups.map((g, gi) => h('div', { class: 'tilegroup' }, !g.name && anyNamed ? h('h3', null, groups.slice(0, gi).some((x) => !x.name) ? 'More systems' : 'Systems') : null, g.name ? h('div', { class: 'row between' }, h('h3', null, g.name), ro() ? null : h('button', { class: 'btn-sm btn-ghost', onclick: () => { const all = g.items.every(([x]) => x.enabled); g.items.forEach(([x]) => { x.enabled = !all; }); markDirty(); drawBody(); } }, g.items.every(([x]) => x.enabled) ? 'Untick group' : 'Tick group')) : null,
       h('div', { class: 'tiles' }, g.items.map(([x, i]) => tileOf(x, i)))));
     const add = ro() ? null : select([['', '+ Add another system…'], ...types.map((t) => [t.key, t.name]), ['__custom', 'Custom system…']], '', (v) => {
       if (!v) return; const t = v === '__custom' ? { name: 'New system', unit: 'lot' } : types.find((x) => x.key === v);

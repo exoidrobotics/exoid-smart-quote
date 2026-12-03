@@ -4,6 +4,7 @@ import { demoData } from './mock-data.js';
 
 export const DEMO_LOGIN = { code: 'DEMO', password: 'demo1234' };   // made-up demo credentials, not a real account
 const KEY = 'exoid-sq-demo-db-v1';
+const DEMO_VER = 2;                          // bump when the demo data structure changes
 const err = (code, message, data) => Object.assign(new Error(message), { code, data });
 const now = () => new Date().toISOString();
 const rid = (p) => p + '_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
@@ -13,7 +14,14 @@ let mem = null;
 function load() {
   if (mem) return mem;
   try { mem = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { mem = null; }
-  if (!mem) mem = { ...demoData(), sessions: {} };
+  if (!mem) mem = { ...demoData(), sessions: {}, demoVer: DEMO_VER };
+  // Upgrade older demo data in place: new demo settings, catalog and packages; your demo quotes stay.
+  // Data you imported yourself (catalog ids that are not demo ids) is never touched.
+  if ((mem.demoVer || 1) < DEMO_VER) {
+    const fresh = demoData();
+    if ((mem.catalog || []).every((c) => String(c.id).startsWith('cat_demo_'))) { mem.settings = fresh.settings; mem.catalog = fresh.catalog; mem.packages = fresh.packages; }
+    mem.demoVer = DEMO_VER; save();
+  }
   return mem;
 }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch { /* private mode: keep in memory */ } }

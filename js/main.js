@@ -1,4 +1,5 @@
 import { api, session, isMock, ApiError } from './api.js';
+import { BUILD } from './config.js';
 import { DEMO_LOGIN, resetDemo } from './api-mock.js';
 import { demoQuote } from './mock-data.js';
 import { h, mount, toast, confirmBox, field } from './ui/dom.js';
@@ -32,7 +33,7 @@ function topbar(active) {
     h('header', { class: 'topbar' }, h('div', { class: 'topbar-inner' },
       h('a', { class: 'brand', href: '#/quotes' }, h('img', { src: logoSrc(), alt: 'Exoid Robotics' }), h('span', null, 'Smart Quote')),
       h('nav', { class: 'nav' }, link('#/quotes', 'Quotes', 'quotes'), link('#/catalog', 'Catalog', 'catalog'), link('#/packages', 'Packages', 'packages'), link('#/settings', 'Settings', 'settings')),
-      h('div', { class: 'user' }, h('span', { class: 'hide-sm' }, app.user ? app.user.name : ''),
+      h('div', { class: 'user' }, h('span', { class: 'hide-sm' }, app.user ? app.user.name : ''), h('span', { class: 'small muted', title: 'Version loaded. If this is not the latest, press Ctrl+Shift+R.' }, 'v' + BUILD),
         h('button', { class: 'btn-sm', onclick: async () => { if (app.guard && !(await app.guard())) return; await api.logout().catch(() => {}); app.user = null; location.hash = '#/login'; } }, 'Sign out')))),
   ];
 }
