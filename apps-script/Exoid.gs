@@ -1,4 +1,210 @@
 /**
+ * EXOID SMART QUOTE: backend (Google Apps Script), one file.
+ * Paste this whole file into Extensions > Apps Script of your private Sheet. No secrets, IDs or URLs are in it.
+ * Sections: 1 Request router, 2 Passwords and sessions, 3 Storage and actions, 4 Owner tools and backups.
+ */
+
+// ======================================================================
+// 1. REQUEST ROUTER
+// ======================================================================
+/**
+ * Exoid Smart Quote: web app entry and request router.
+ *
+ * Every request is a POST with a text/plain JSON body: { action, token, payload }.
+ * Every action except "login" needs a valid session token. GET returns no data at all.
+ * No secrets, IDs or URLs live in this file; the password hashes are in Script Properties.
+ */
+var API_VERSION = 1;
+var MAX_BODY = 4 * 1024 * 1024;
+
+function doGet() {
+  // Deliberately empty: no data without a token.
+  return json_({ ok: true, data: { service: 'exoid-smart-quote', api: API_VERSION } });
+}
+
+function doPost(e) {
+  var req;
+  try {
+    var body = (e && e.postData && e.postData.contents) || '';
+    if (body.length > MAX_BODY) throw fail_('too-big', 'Request is too large.');
+    req = JSON.parse(body);
+  } catch (err) {
+    return json_({ ok: false, error: { code: err.code || 'bad', message: err.code ? err.message : 'Invalid request.' } });
+  }
+  try {
+    return json_({ ok: true, data: handle_(req || {}) });
+  } catch (err) {
+    if (err && err.code) return json_({ ok: false, error: { code: err.code, message: err.message, data: err.data } });
+    console.error(err && err.stack ? err.stack : String(err));
+    return json_({ ok: false, error: { code: 'server', message: 'Something went wrong on the server. Try again.' } });
+  }
+}
+
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+function fail_(code, message, data) {
+  var e = new Error(message); e.code = code; e.data = data; return e;
+}
+
+// action -> [needsLock, handler]
+var ACTIONS_ = {
+  logout:         [false, function (u, p, t) { return logout_(t); }],
+  bootstrap:      [false, function (u) { return bootstrap_(u); }],
+  listQuotes:     [false, function (u, p) { return listQuotes_(p); }],
+  getQuote:       [false, function (u, p) { return getQuote_(p); }],
+  getRevision:    [false, function (u, p) { return getRevision_(p); }],
+  exportAll:      [false, function () { return exportAll_(); }],
+  saveQuote:      [true,  function (u, p) { return saveQuote_(u, p); }],
+  markSent:       [true,  function (u, p) { return markSent_(u, p); }],
+  newRevision:    [true,  function (u, p) { return newRevision_(u, p); }],
+  setStatus:      [true,  function (u, p) { return setStatus_(u, p); }],
+  duplicateQuote: [true,  function (u, p) { return duplicateQuote_(u, p); }],
+  deleteQuote:    [true,  function (u, p) { return setDeleted_(u, p, true); }],
+  restoreQuote:   [true,  function (u, p) { return setDeleted_(u, p, false); }],
+  saveCatalog:    [true,  function (u, p) { return saveCatalog_(p); }],
+  savePackages:   [true,  function (u, p) { return savePackages_(p); }],
+  saveSettings:   [true,  function (u, p) { return saveSettings_(p); }],
+  importAll:      [true,  function (u, p) { return importAll_(u, p); }]
+};
+
+function handle_(req) {
+  var action = String(req.action || '');
+  var payload = (req.payload && typeof req.payload === 'object') ? req.payload : {};
+  if (action === 'login') return login_(payload);
+  var def = Object.prototype.hasOwnProperty.call(ACTIONS_, action) ? ACTIONS_[action] : null;
+  var user = requireSession_(req.token);            // checked before anything else, for every action
+  if (!def) throw fail_('bad', 'Unknown action.');
+  ensureSheets_();
+  if (!def[0]) return def[1](user, payload, req.token);
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try { return def[1](user, payload, req.token); } finally { lock.releaseLock(); }
+}
+
+// ======================================================================
+// 2. PASSWORDS AND SESSIONS
+// ======================================================================
+/**
+ * Passwords and sessions.
+ * - Passwords: PBKDF2-HMAC-SHA256 with a random salt per user. Only salt, iteration count and hash are stored,
+ *   in Script Properties (key "user:<CODE>"). The password itself is never stored or logged.
+ * - Sessions: a random token (two UUIDv4 from the platform's secure generator). Only its SHA-256 is kept,
+ *   in the script cache with a sliding idle time, plus a hard expiry inside the record.
+ */
+var SESSION_HOURS = 12;
+var SESSION_IDLE_SECONDS = 6 * 3600;      // cache limit is 6 hours; every use renews it
+var PBKDF2_TARGET_MS = 600;
+var MIN_PASSWORD = 10;
+
+function toBytes_(s) { return Utilities.newBlob(s).getBytes(); }
+function hmac_(msg, key) { return Utilities.computeHmacSha256Signature(msg, key); }
+function sha256Hex_(s) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s).map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
+}
+
+/** PBKDF2 (RFC 8018) with HMAC-SHA256, 32-byte output. Inputs are byte arrays; returns a byte array. */
+function pbkdf2_(passwordBytes, saltBytes, iterations) {
+  var u = hmac_(saltBytes.concat([0, 0, 0, 1]), passwordBytes);
+  var t = u.slice();
+  for (var i = 1; i < iterations; i++) {
+    u = hmac_(u, passwordBytes);
+    for (var j = 0; j < t.length; j++) t[j] = ((t[j] ^ u[j]) << 24) >> 24;   // keep signed bytes
+  }
+  return t;
+}
+
+function randomBytes_(n) {
+  var out = [];
+  while (out.length < n) {
+    var hex = Utilities.getUuid().replace(/-/g, '');
+    for (var i = 0; i + 1 < hex.length && out.length < n; i += 2) out.push(parseInt(hex.substr(i, 2), 16));
+  }
+  return out;
+}
+function b64_(bytes) { return Utilities.base64Encode(bytes); }
+function sameBytes_(a, b) {
+  if (a.length !== b.length) return false;
+  var d = 0;
+  for (var i = 0; i < a.length; i++) d |= (a[i] ^ b[i]) & 255;
+  return d === 0;
+}
+
+/** How many iterations take about PBKDF2_TARGET_MS on this account. Measured once when a password is set. */
+function calibrateIterations_() {
+  var key = toBytes_('calibration'), msg = toBytes_('x'), n = 150, t0 = Date.now();
+  for (var i = 0; i < n; i++) msg = hmac_(msg, key);
+  var perCall = Math.max((Date.now() - t0) / n, 0.01);
+  return Math.max(2000, Math.min(200000, Math.floor(PBKDF2_TARGET_MS / perCall)));
+}
+
+function normCode_(code) { return String(code || '').trim().toUpperCase(); }
+function validCode_(code) { return /^[A-Z0-9_-]{3,24}$/.test(code); }
+
+function userKey_(code) { return 'user:' + code; }
+function getUser_(code) {
+  var raw = PropertiesService.getScriptProperties().getProperty(userKey_(code));
+  return raw ? JSON.parse(raw) : null;
+}
+
+/** Create or reset a user. Called only from the owner's setup dialog, never from the web API. */
+function saveUserPassword_(code, name, password) {
+  code = normCode_(code);
+  if (!validCode_(code)) throw new Error('User code: 3 to 24 letters, digits, - or _.');
+  if (String(password || '').length < MIN_PASSWORD) throw new Error('Password must be at least ' + MIN_PASSWORD + ' characters.');
+  var salt = randomBytes_(16), iter = calibrateIterations_();
+  var hash = pbkdf2_(toBytes_(password), salt, iter);
+  var rec = { name: String(name || code).slice(0, 60), salt: b64_(salt), hash: b64_(hash), iter: iter, v: 1 };
+  PropertiesService.getScriptProperties().setProperty(userKey_(code), JSON.stringify(rec));
+  return code;
+}
+function removeUser_(code) {
+  code = normCode_(code);
+  PropertiesService.getScriptProperties().deleteProperty(userKey_(code));
+}
+function listUserCodes_() {
+  var props = PropertiesService.getScriptProperties().getKeys();
+  return props.filter(function (k) { return k.indexOf('user:') === 0; }).map(function (k) { return k.slice(5); }).sort();
+}
+
+function login_(p) {
+  var code = normCode_(p.code), password = String(p.password || '');
+  var rec = validCode_(code) ? getUser_(code) : null;
+  // Do the same amount of work whether or not the code exists.
+  var salt = rec ? Utilities.base64Decode(rec.salt) : randomBytes_(16);
+  var iter = rec ? rec.iter : 5000;
+  var got = pbkdf2_(toBytes_(password.slice(0, 256)), salt, iter);
+  var ok = rec && sameBytes_(got, Utilities.base64Decode(rec.hash));
+  if (!ok) {
+    Utilities.sleep(800);                              // slows guessing; no lockout, so the owner can never be locked out
+    throw fail_('bad-login', 'Wrong user code or password.');
+  }
+  var token = Utilities.getUuid() + Utilities.getUuid().replace(/-/g, '');
+  var expires = Date.now() + SESSION_HOURS * 3600 * 1000;
+  putSession_(token, { code: code, name: rec.name, expires: expires });
+  return { token: token, expires: expires, user: { code: code, name: rec.name } };
+}
+
+function sessionKey_(token) { return 's:' + sha256Hex_(String(token)); }
+function putSession_(token, rec) { CacheService.getScriptCache().put(sessionKey_(token), JSON.stringify(rec), SESSION_IDLE_SECONDS); }
+
+function requireSession_(token) {
+  if (!token || typeof token !== 'string' || token.length < 40 || token.length > 200) throw fail_('auth', 'Please sign in again.');
+  var raw = CacheService.getScriptCache().get(sessionKey_(token));
+  var rec = raw ? JSON.parse(raw) : null;
+  if (!rec || rec.expires < Date.now() || !getUser_(rec.code)) {       // a removed user loses access immediately
+    if (rec) CacheService.getScriptCache().remove(sessionKey_(token));
+    throw fail_('auth', 'Please sign in again.');
+  }
+  putSession_(token, rec);                                              // slide the idle window
+  return { code: rec.code, name: rec.name };
+}
+function logout_(token) { CacheService.getScriptCache().remove(sessionKey_(token)); return true; }
+
+// ======================================================================
+// 3. STORAGE AND ACTIONS
+// ======================================================================
+/**
  * Storage in the owner's private Google Sheet, and the action handlers.
  *
  * Tabs:
@@ -295,3 +501,125 @@ function importAll_(user, p) {
   log_(user, 'import', Object.keys(d).join(','));
   return true;
 }
+
+// ======================================================================
+// 4. OWNER TOOLS AND BACKUPS
+// ======================================================================
+/**
+ * Owner tools, run from the Sheet's "Exoid" menu. None of these are reachable from the web API.
+ */
+var BACKUP_KEEP = 30;
+var BACKUP_FOLDER_NAME = 'Exoid Smart Quote backups';
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('Exoid')
+    .addItem('1. Set up the sheets', 'menuSetupSheets')
+    .addItem('2. Add a user or change a password', 'menuUserDialog')
+    .addItem('3. Show user codes', 'menuListUsers')
+    .addItem('4. Remove a user', 'menuRemoveUser')
+    .addSeparator()
+    .addItem('Turn on daily backups', 'menuEnableBackups')
+    .addItem('Back up now', 'menuBackupNow')
+    .addToUi();
+}
+
+function menuSetupSheets() {
+  ensureSheets_(true);
+  SpreadsheetApp.getUi().alert('Done. The Quotes, QuoteData, Catalog, Config and Log tabs are ready.\n\nNext: Exoid > Add a user or change a password.');
+}
+
+function menuUserDialog() {
+  var html = HtmlService.createHtmlOutput(SETUP_DIALOG_HTML_).setWidth(420).setHeight(380);
+  SpreadsheetApp.getUi().showModalDialog(html, 'Add a user or change a password');
+}
+
+/** Called by the dialog. The password goes straight to a salted hash; it is not stored or logged. */
+function setupUser(code, name, password, confirm) {
+  if (password !== confirm) throw new Error('The two passwords do not match.');
+  ensureSheets_(true);
+  var saved = saveUserPassword_(code, name, password);
+  return 'Saved user ' + saved + '. You can sign in now.';
+}
+
+function menuListUsers() {
+  var codes = listUserCodes_();
+  SpreadsheetApp.getUi().alert(codes.length ? 'User codes:\n\n' + codes.join('\n') : 'No users yet. Use "Add a user or change a password".');
+}
+function menuRemoveUser() {
+  var ui = SpreadsheetApp.getUi();
+  var r = ui.prompt('Remove a user', 'User code to remove (they are signed out immediately):', ui.ButtonSet.OK_CANCEL);
+  if (r.getSelectedButton() !== ui.Button.OK) return;
+  var code = normCode_(r.getResponseText());
+  if (listUserCodes_().indexOf(code) < 0) return ui.alert('No such user code.');
+  if (listUserCodes_().length === 1) return ui.alert('That is the only user. Add another one first, so you are not locked out.');
+  removeUser_(code);
+  ui.alert('Removed ' + code + '.');
+}
+
+// ---------- backups ----------
+function backupFolder_() {
+  var props = PropertiesService.getScriptProperties(), id = props.getProperty('backupFolderId');
+  if (id) { try { return DriveApp.getFolderById(id); } catch (e) { /* folder was deleted: make a new one */ } }
+  var folder = DriveApp.createFolder(BACKUP_FOLDER_NAME);
+  props.setProperty('backupFolderId', folder.getId());
+  return folder;
+}
+function backupNow_(label) {
+  var folder = backupFolder_();
+  var stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HHmm');
+  var name = 'Exoid Smart Quote backup ' + stamp + (label ? ' (' + label + ')' : '');
+  DriveApp.getFileById(ss_().getId()).makeCopy(name, folder);
+  var files = [], it = folder.getFiles();
+  while (it.hasNext()) { var f = it.next(); if (f.getName().indexOf('Exoid Smart Quote backup ') === 0) files.push(f); }
+  files.sort(function (a, b) { return b.getDateCreated() - a.getDateCreated(); });
+  files.slice(BACKUP_KEEP).forEach(function (f) { f.setTrashed(true); });          // keep the newest BACKUP_KEEP
+  return name;
+}
+function dailyBackup() { backupNow_('daily'); }
+function menuBackupNow() { var n = backupNow_('manual'); SpreadsheetApp.getUi().alert('Backed up as:\n' + n + '\n\nIn the Drive folder "' + BACKUP_FOLDER_NAME + '".'); }
+function menuEnableBackups() {
+  ScriptApp.getProjectTriggers().filter(function (t) { return t.getHandlerFunction() === 'dailyBackup'; }).forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('dailyBackup').timeBased().everyDays(1).atHour(2).create();
+  SpreadsheetApp.getUi().alert('Daily backups are on (about 2 AM). The newest ' + BACKUP_KEEP + ' are kept in the Drive folder "' + BACKUP_FOLDER_NAME + '".');
+}
+
+// The password dialog (masked input), kept inside this file so only one file has to be pasted.
+var SETUP_DIALOG_HTML_ = `<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<style>
+  body { font: 14px/1.4 Arial, sans-serif; margin: 16px; color: #1b1b1f; }
+  label { display: block; margin: 10px 0 3px; font-weight: bold; font-size: 12px; }
+  input { width: 100%; box-sizing: border-box; padding: 7px; font-size: 14px; border: 1px solid #bbb; border-radius: 4px; }
+  button { margin-top: 14px; padding: 8px 16px; font-size: 14px; background: #1b1b1f; color: #fff; border: 0; border-radius: 4px; cursor: pointer; }
+  button:disabled { opacity: .5; }
+  #msg { margin-top: 10px; min-height: 20px; }
+  .err { color: #c53030; } .ok { color: #1e8e5a; }
+  small { color: #666; }
+</style>
+</head>
+<body>
+  <label for="code">User code</label>
+  <input id="code" autocomplete="off" placeholder="letters and digits">
+  <label for="name">Name shown in the app</label>
+  <input id="name" autocomplete="off">
+  <label for="pw">Password <small>(at least 10 characters)</small></label>
+  <input id="pw" type="password" autocomplete="new-password">
+  <label for="pw2">Repeat password</label>
+  <input id="pw2" type="password" autocomplete="new-password">
+  <button id="go" onclick="save()">Save</button>
+  <div id="msg"></div>
+<script>
+  function save() {
+    var b = document.getElementById('go'), m = document.getElementById('msg');
+    b.disabled = true; m.className = ''; m.textContent = 'Saving…';
+    google.script.run
+      .withSuccessHandler(function (t) { m.className = 'ok'; m.textContent = t; document.getElementById('pw').value = ''; document.getElementById('pw2').value = ''; b.disabled = false; })
+      .withFailureHandler(function (e) { m.className = 'err'; m.textContent = e.message || String(e); b.disabled = false; })
+      .setupUser(document.getElementById('code').value, document.getElementById('name').value, document.getElementById('pw').value, document.getElementById('pw2').value);
+  }
+</script>
+</body>
+</html>
+`;

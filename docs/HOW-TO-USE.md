@@ -7,12 +7,10 @@ App: https://exoidrobotics.github.io/exoid-smart-quote/
 Your quotes, catalog, prices and bank details live in **a private Google Sheet in your Google account**. Nothing sensitive is in the public repo.
 
 1. **Create the Sheet.** In Google Sheets create a blank spreadsheet called `Exoid Smart Quote data`. Do not share it with anyone.
-2. **Add the script.** In the Sheet choose **Extensions › Apps Script**.
-   - Delete the sample code in `Code.gs` and paste in the contents of [`apps-script/Code.gs`](../apps-script/Code.gs).
-   - Click **+** next to *Files* › **Script** and add `Auth`, `Store` and `Setup` the same way, pasting [`Auth.gs`](../apps-script/Auth.gs), [`Store.gs`](../apps-script/Store.gs) and [`Setup.gs`](../apps-script/Setup.gs).
-   - Click **+** › **HTML**, name it `SetupDialog`, and paste [`SetupDialog.html`](../apps-script/SetupDialog.html).
-   - Open **Project Settings** (gear icon), tick **Show "appsscript.json" manifest file in editor**, go back to *Editor*, open `appsscript.json` and paste [`appsscript.json`](../apps-script/appsscript.json) over it.
-   - Click **Save** (disk icon).
+2. **Add the script (one paste).** In the Sheet choose **Extensions › Apps Script**.
+   - Open [`apps-script/Exoid.gs`](../apps-script/Exoid.gs) on GitHub (the **Raw** button), select all (Ctrl+A) and copy (Ctrl+C).
+   - In the Apps Script editor, select everything in the sample `Code.gs`, paste over it, and click **Save** (disk icon).
+   - Nothing else is needed: the password dialog is inside the same file.
 3. **Set your password.** Go back to the Sheet and reload the page. A new **Exoid** menu appears.
    - **Exoid › 1. Set up the sheets.** Google asks you to authorize the script (Advanced › Go to project › Allow). That is normal: it is your own script.
    - **Exoid › 2. Add a user or change a password.** Enter your user code, your name and a password of **at least 10 characters** (a long phrase is best). The password is hashed on the spot; it is never stored, shown or sent to anyone else.
@@ -59,7 +57,7 @@ There is no lockout, so use a long password. A failed sign-in just waits about a
 
 ## 5. Updating the script (after Claude changes `apps-script/`)
 
-Paste the new file contents over the old ones, then **Deploy › Manage deployments › pencil icon › Version: New version › Deploy.** The URL stays the same.
+Paste the new `Exoid.gs` over the old code, then **Deploy › Manage deployments › pencil icon › Version: New version › Deploy.** The URL stays the same.
 
 ## 6. Updating the app
 

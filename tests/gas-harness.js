@@ -78,7 +78,7 @@ export function makeBackend() {
     ScriptApp: { getProjectTriggers: () => [], newTrigger: () => ({ timeBased: () => ({ everyDays: () => ({ atHour: () => ({ create() {} }) }) }) }), deleteTrigger() {} },
   };
   const ctx = vm.createContext(sandbox);
-  for (const f of ['Code.gs', 'Auth.gs', 'Store.gs', 'Setup.gs']) vm.runInContext(fs.readFileSync(path.join(DIR, f), 'utf8'), ctx, { filename: f });
+  for (const f of ['Exoid.gs']) vm.runInContext(fs.readFileSync(path.join(DIR, f), 'utf8'), ctx, { filename: f });
   const run = (code) => vm.runInContext(code, ctx);
   const post = (obj) => JSON.parse(run('doPost').call(null, { postData: { contents: typeof obj === 'string' ? obj : JSON.stringify(obj) } }).getContent());
   const get = () => JSON.parse(run('doGet')().getContent());

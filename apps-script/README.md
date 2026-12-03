@@ -1,15 +1,14 @@
 # Apps Script backend
 
-Five files, pasted into the Apps Script editor of **your private Google Sheet**. Step-by-step instructions are in
-[`docs/HOW-TO-USE.md`](../docs/HOW-TO-USE.md).
+One file, `Exoid.gs`, pasted into the Apps Script editor of **your private Google Sheet** (Extensions › Apps Script).
+Step-by-step instructions are in [`docs/HOW-TO-USE.md`](../docs/HOW-TO-USE.md).
 
-| File | What it is |
+| Section in `Exoid.gs` | What it does |
 |---|---|
-| `Code.gs` | Web app entry (`doGet`, `doPost`) and the router. Every action except `login` checks the session token first. |
-| `Auth.gs` | PBKDF2-SHA256 password hashing (salt + iteration count, in Script Properties), login, sessions, logout. |
-| `Store.gs` | Reads and writes the Sheet: quotes (chunked JSON, 40,000 characters per cell), catalog, packages, settings, revisions, import/export. |
-| `Setup.gs` | The **Exoid** menu in the Sheet: set up tabs, add a user, change a password, backups. Not reachable from the web. |
-| `SetupDialog.html` | The password dialog (masked input). |
-| `appsscript.json` | Manifest: runs as you, web app open to anyone with the link (every action still needs a sign-in token). |
+| 1. Request router | Web app entry (`doGet`, `doPost`). Every action except `login` checks the session token first; GET returns no data. |
+| 2. Passwords and sessions | PBKDF2-SHA256 hashing (salt + iteration count in Script Properties), login, random session tokens (only a hash is kept), logout. |
+| 3. Storage and actions | Reads and writes the Sheet: quotes (chunked JSON, 40,000 characters per cell), catalog, packages, settings, revisions, import/export. |
+| 4. Owner tools and backups | The **Exoid** menu in the Sheet: set up tabs, add a user, change a password, daily backups, and the masked password dialog. Not reachable from the web. |
 
-No passwords, hashes, IDs or URLs are in these files. Run `npm test` in the repo root to test them locally against a simulated Google environment.
+`appsscript.json` is optional (time zone and runtime); the web app access setting is chosen when you deploy.
+No passwords, hashes, IDs or URLs are in these files. `npm test` runs them locally against a simulated Google environment.
