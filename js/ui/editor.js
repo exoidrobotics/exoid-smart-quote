@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import { app, page, handleError, silentHash } from '../main.js';
 import { calculate, calcSystem, fmtPeso, fmtNum, fmtPct, KINDS } from '../engine.js';
-import { h, mount, field, select, sw, toast, modal, confirmBox, uid, clone, fmtDate, addDays, download } from './dom.js';
+import { h, mount, field, select, toast, modal, confirmBox, uid, clone, fmtDate, addDays, download } from './dom.js';
 
 const KIND_LABEL = { material: 'Materials', labor: 'Labor', equipment: 'Equipment' };
 const KIND_ONE = { material: 'material', labor: 'labor', equipment: 'equipment' };
@@ -49,13 +49,17 @@ function normalize(q) {
   return q;
 }
 
+const STEPS = [['project', 'Project'], ['scope', 'Scope'], ['qty', 'Quantities'], ['pricing', 'Pricing'], ['payment', 'Payment'], ['review', 'Review']];
+
 function editor(q) {
   let orig = JSON.stringify(q);
-  let tab = 'systems', showProfit = false, saving = false;
-  const open = new Set(q.systems.filter((s) => s.enabled).slice(0, 1).map((s) => s.id));
+  let step = q.id ? 5 : 0, sysId = null, showProfit = false, saving = false, pendingFocus = null;
+  const visited = new Set([step]);
   const ro = () => q.status && q.status !== 'draft';
   const dirty = () => (q.id ? JSON.stringify(q) !== orig : !!(q.client.name || q.project.name || q.systems.some((x) => x.enabled)));
-  const refs = {};                       // live-updating text nodes
+  const enabled = () => q.systems.filter((x) => x.enabled);
+  const curSys = () => enabled().find((x) => x.id === sysId) || enabled()[0];
+  let refs = {};                         // live-updating nodes of the page on screen
   app.guard = async () => !dirty() || confirmBox('Unsaved changes', 'You have unsaved changes. Leave without saving?', 'Leave', true);
   const markDirty = () => { app.dirty = dirty(); refresh(); };
 
@@ -64,48 +68,81 @@ function editor(q) {
     oninput: (e) => { obj[key] = cast ? cast(e.target.value) : e.target.value; markDirty(); } });
   const numIn = (obj, key, attrs = {}) => bind(obj, key, { type: 'number', step: 'any', inputmode: 'decimal', class: 'num', ...attrs }, (v) => (v === '' ? '' : Number(v)));
 
-  // ----- header & layout -----
+  // ----- layout -----
   const title = h('div');
   const saveBtn = h('button', { class: 'btn-brand', onclick: () => doSave() }, 'Save');
-  const tabsEl = h('div', { class: 'tabs' });
+  const stepper = h('nav', { class: 'stepper', 'aria-label': 'Quote steps' });
   const body = h('div');
-  const summary = h('div', { class: 'card card-pad summary stack' });
-  const mobileTotal = h('div', { class: 'mobile-total' });
   const frozenBar = h('div');
-  const head = h('div', { class: 'page-head' }, h('div', { class: 'row' }, h('a', { href: '#/quotes', class: 'btn btn-ghost' }, '←'), title), h('div', { class: 'row' }, saveBtn));
-  page('quotes', head, frozenBar, h('div', { class: 'editor' }, h('div', null, tabsEl, body), summary), mobileTotal);
+  const bar = h('div', { class: 'wizbar' });
+  const head = h('div', { class: 'page-head' }, h('div', { class: 'row' }, h('a', { href: '#/quotes', class: 'btn btn-ghost', 'aria-label': 'Back to quotes' }, '←'), title), h('div', { class: 'row' }, saveBtn));
+  page('quotes', h('div', { class: 'wiz' }, head, frozenBar, stepper, body), bar);
   document.onkeydown = (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && document.body.contains(saveBtn)) { e.preventDefault(); doSave(); } };
 
   function drawHead() {
     mount(title, h('div', null, h('h1', null, q.number ? `${q.number}` : 'New quote', q.rev ? h('span', { class: 'muted' }, ` · Rev ${q.rev}`) : null, ' ', q.status ? h('span', { class: 'chip ' + q.status }, q.status) : null),
-      h('div', { class: 'small muted' }, [q.client.name, q.project.name].filter(Boolean).join(' · ') || 'Fill in the client and tick the systems')));
+      h('div', { class: 'small muted' }, [q.client.name, q.project.name].filter(Boolean).join(' · ') || 'Follow the steps below')));
     saveBtn.disabled = ro() || saving; saveBtn.textContent = saving ? 'Saving…' : dirty() || !q.id ? 'Save' : 'Saved';
     mount(frozenBar, ro() ? h('div', { class: 'card card-pad row between', style: { marginBottom: '12px', background: '#EEF4FB', borderColor: '#C9DCF2' } },
       h('div', null, h('strong', null, `Revision ${q.rev} was marked as ${q.status}${q.sentAt ? ' on ' + fmtDate(q.sentAt) : ''}.`), ' It is frozen exactly as sent.'),
       h('div', { class: 'row' }, statusSelect(), h('button', { class: 'btn-primary', onclick: newRevision }, 'Create revision ' + ((q.rev || 0) + 1)))) : null);
   }
-  function drawTabs() {
-    const r = calculate(q), errs = r.warnings.filter((w) => w.level === 'error').length;
-    mount(tabsEl, [['details', 'Client & project'], ['systems', `Systems (${r.systems.length})`], ['pricing', 'Pricing & payment'], ['documents', 'Documents']].map(([k, l]) =>
-      h('button', { class: tab === k ? 'active' : '', onclick: () => { tab = k; drawTabs(); drawBody(); } }, l, k === 'pricing' && errs ? h('span', { class: 'badge' }, errs) : null)));
+  const stepOk = () => [!!(q.client.name && q.project.name), enabled().length > 0, enabled().length > 0 && enabled().every((x) => x.lines.length), true,
+    Math.abs(calculate(q).paymentPct - 100) < 1e-9 && q.payment.length > 0, true];
+  function drawStepper() {
+    const ok = stepOk();
+    mount(stepper, STEPS.map(([k, label], i) => {
+      const state = i === step ? 'active' : visited.has(i) ? (ok[i] ? 'done' : 'warn') : '';
+      return h('button', { class: 'step ' + state, 'aria-current': i === step ? 'step' : null, onclick: () => goto(i) },
+        h('span', { class: 'n' }, state === 'done' ? '✓' : state === 'warn' ? '!' : String(i + 1)), h('span', { class: 't' }, label));
+    }));
   }
-  function drawBody() { mount(body, { details, systems, pricing, documents }[tab]()); refresh(); }
+  function drawBar(r) {
+    const es = enabled(), last = STEPS.length - 1;
+    let nextLabel = step === last ? null : `Next: ${STEPS[step + 1][1]}`, backLabel = step === 0 ? null : `Back`;
+    if (step === 2 && es.length) {
+      const i = es.findIndex((x) => x.id === curSys().id);
+      if (i < es.length - 1) nextLabel = `Next system: ${es[i + 1].name}`;
+      if (i > 0) backLabel = `Back: ${es[i - 1].name}`;
+    }
+    const errs = r.warnings.filter((w) => w.level === 'error').length;
+    mount(bar, h('div', { class: 'wizbar-in' },
+      backLabel ? h('button', { class: 'wb-back', onclick: back }, '← ', h('span', { class: 'lbl' }, backLabel)) : h('span'),
+      h('div', { class: 'wb-total' }, h('span', { class: 'small muted' }, 'Total (VAT ex.)'), h('strong', null, fmtPeso(r.total)), errs ? h('span', { class: 'chip lost', title: 'Open Review to see problems' }, `${errs} to fix`) : null),
+      nextLabel ? h('button', { class: 'btn-primary wb-next', disabled: step === 1 && !es.length, title: step === 1 && !es.length ? 'Tick at least one system' : '', onclick: next }, h('span', { class: 'lbl' }, nextLabel), ' →')
+        : h('button', { class: 'btn-brand wb-next', onclick: () => doSave() }, ro() ? 'Frozen' : 'Save quote')));
+  }
+  function drawBody() {
+    refs = {}; mount(body, [project, scope, quantities, pricing, payment, review][step]()); refresh();
+    if (pendingFocus) { const el = document.getElementById(pendingFocus); pendingFocus = null; if (el) el.focus(); }
+  }
+  function goto(i) { step = i; visited.add(i); drawStepper(); drawBody(); window.scrollTo({ top: 0 }); }
+  function next() {
+    if (step === 2) { const es = enabled(), i = es.findIndex((x) => x.id === curSys().id); if (i >= 0 && i < es.length - 1) { sysId = es[i + 1].id; drawBody(); window.scrollTo({ top: 0 }); return; } }
+    if (step < STEPS.length - 1) goto(step + 1);
+  }
+  function back() {
+    if (step === 2) { const es = enabled(), i = es.findIndex((x) => x.id === curSys().id); if (i > 0) { sysId = es[i - 1].id; drawBody(); window.scrollTo({ top: 0 }); return; } }
+    if (step > 0) goto(step - 1);
+  }
 
   // ----- live refresh (no re-render of inputs) -----
   function refresh() {
     const r = calculate(q);
     for (const s of r.allSystems) {
-      if (refs['sys' + s.id]) refs['sys' + s.id].textContent = s.enabled === false ? 'off' : fmtPeso(s.amount);
+      if (refs['rail' + s.id]) refs['rail' + s.id].textContent = `${s.lines.length} item${s.lines.length === 1 ? '' : 's'} · ${fmtPeso(s.amount)}`;
       for (const k of KINDS) if (refs['sec' + s.id + k]) refs['sec' + s.id + k].textContent = fmtNum(s[k === 'material' ? 'materials' : k]);
       for (const l of s.lines) if (refs['ln' + l.id]) refs['ln' + l.id].textContent = fmtNum(l.amount);
       if (refs['dir' + s.id]) mount(refs['dir' + s.id], sysTotals(s));
+      if (refs['boq' + s.id]) refs['boq' + s.id].textContent = fmtPeso(s.amount);
     }
     for (const m of r.markups) if (refs['mk' + m.id]) refs['mk' + m.id].textContent = fmtPeso(m.amount);
     for (const p of r.payment) if (refs['pay' + p.id]) refs['pay' + p.id].textContent = fmtPeso(p.amount);
     if (refs.payPct) { refs.payPct.textContent = fmtPct(r.paymentPct); refs.payPct.style.color = Math.abs(r.paymentPct - 100) < 1e-9 ? 'var(--ok)' : 'var(--err)'; }
-    if (refs.pricing) mount(refs.pricing, totalsRows(r));
-    drawSummary(r); drawHead();
-    mount(mobileTotal, h('span', null, 'Total (VAT ex.)'), h('span', null, fmtPeso(r.total)));
+    if (refs.totals) mount(refs.totals, totalsRows(r));
+    if (refs.warn) mount(refs.warn, warnList(r, refs.warnPred));
+    if (refs.profit) mount(refs.profit, profitBox(r));
+    drawStepper(); drawBar(r); drawHead();
   }
   function totalsRows(r) {
     const row = (k, v, cls) => h('div', { class: 'sum-row ' + (cls || '') }, h('span', null, k), h('span', { class: 'num' }, v));
@@ -113,89 +150,94 @@ function editor(q) {
       r.discount ? row(r.discount.label + (r.discount.mode === 'percent' ? ` (${fmtPct(r.discount.value)})` : ''), fmtPeso(r.discount.amount)) : null,
       r.adjustment ? row('Rounding adjustment', fmtPeso(r.adjustment)) : null, row('Grand total (VAT exclusive)', fmtPeso(r.total), 'big')];
   }
-  function drawSummary(r) {
+  const warnList = (r, pred) => {
     const order = { error: 0, warn: 1, info: 2 };
-    const w = [...r.warnings].sort((a, b) => order[a.level] - order[b.level]);
-    mount(summary,
-      h('div', null, h('div', { class: 'small muted' }, 'Grand total (VAT exclusive)'), h('div', { class: 'total' }, fmtPeso(r.total))),
-      h('div', null, totalsRows(r)),
-      r.payment.length ? h('div', { class: 'small' }, h('div', { class: 'muted' }, 'Payment'), r.payment.map((p) => h('div', { class: 'sum-row' }, h('span', null, `${p.name || 'Stage'} ${fmtPct(p.pct)}`), h('span', { class: 'num' }, fmtPeso(p.amount))))) : null,
-      w.length ? h('ul', { class: 'warn-list' }, w.slice(0, 6).map((x) => h('li', { class: x.level }, x.text)), w.length > 6 ? h('li', { class: 'info' }, `+${w.length - 6} more`) : null) : h('div', { class: 'small', style: { color: 'var(--ok)' } }, '✓ No warnings'),
-      h('div', null, h('button', { class: 'btn-sm btn-ghost', onclick: () => { showProfit = !showProfit; refresh(); } }, showProfit ? 'Hide internal profit' : 'Show internal profit'),
-        showProfit ? h('div', { class: 'profit', style: { marginTop: '6px' } }, h('div', { class: 'sum-row' }, h('span', null, 'Direct cost (lines)'), h('span', { class: 'num' }, fmtPeso(r.profit.cost))),
-          h('div', { class: 'sum-row' }, h('span', null, 'Markups and adjustments'), h('span', { class: 'num' }, fmtPeso(r.profit.margin))),
-          h('div', { class: 'sum-row', style: { color: '#fff', fontWeight: 700 } }, h('span', null, 'Margin on price'), h('span', { class: 'num' }, r.profit.marginPct.toFixed(1) + '%')),
-          h('div', { class: 'small', style: { color: '#aaa', marginTop: '4px' } }, 'Internal only. Never printed.')) : null),
-      h('div', { class: 'row' }, h('button', { class: 'btn-primary', style: { flex: 1, justifyContent: 'center' }, onclick: () => { tab = 'documents'; drawTabs(); drawBody(); } }, 'Documents →')));
-  }
+    const w = r.warnings.filter(pred || (() => true)).sort((a, b) => order[a.level] - order[b.level]);
+    return w.length ? h('ul', { class: 'warn-list' }, w.map((x) => h('li', { class: x.level }, x.text))) : null;
+  };
+  const warnBox = (pred) => { refs.warn = h('div'); refs.warnPred = pred; return refs.warn; };
+  const pageHead = (n, t, sub) => h('div', { class: 'pagehead' }, h('div', { class: 'small muted' }, `Step ${n} of ${STEPS.length}`), h('h2', null, t), sub ? h('p', { class: 'muted' }, sub) : null);
 
-  // ----- tab: details -----
-  function details() {
+  // ===== 1. Project =====
+  function project() {
     const s = app.settings;
     const validTo = q.quoteDate ? addDays(q.quoteDate, q.validityDays) : '';
-    return h('div', { class: 'stack' },
-      h('div', { class: 'card card-pad stack' }, h('h2', null, 'Client'), h('div', { class: 'grid g2' },
+    return h('div', { class: 'stack' }, pageHead(1, 'Who is this quote for?', 'Client and project details appear on every document.'),
+      h('div', { class: 'card card-pad stack' }, h('h3', null, 'Client'), h('div', { class: 'grid g2' },
         field('Client name', bind(q.client, 'name', { placeholder: 'e.g. Mr. and Mrs. …' })), field('Phone', bind(q.client, 'phone')),
         field('Address', bind(q.client, 'address')), field('Email', bind(q.client, 'email', { type: 'email' })))),
-      h('div', { class: 'card card-pad stack' }, h('h2', null, 'Project'), h('div', { class: 'grid g2' },
+      h('div', { class: 'card card-pad stack' }, h('h3', null, 'Project'), h('div', { class: 'grid g2' },
         field('Project name', bind(q.project, 'name', { placeholder: 'e.g. Two-storey residence smart home' })),
         field('Project type', h('div', null, bind(q.project, 'type', { list: 'ptypes' }), h('datalist', { id: 'ptypes' }, (s.defaults.projectTypes || []).map((t) => h('option', { value: t }))))),
         h('div', { class: 'span2' }, field('Project address', h('div', { class: 'row', style: { flexWrap: 'nowrap' } }, bind(q.project, 'address'),
           ro() ? null : h('button', { class: 'btn-sm', onclick: () => { q.project.address = q.client.address; markDirty(); drawBody(); } }, 'Same as client')))))),
-      h('details', { class: 'card card-pad', open: !!q.gc.name }, h('summary', { style: { cursor: 'pointer', fontWeight: 600 } }, 'General contractor (optional)'),
-        h('div', { class: 'grid g2', style: { marginTop: '12px' } }, field('Company', bind(q.gc, 'name')), field('Representative', bind(q.gc, 'rep')), field('Phone', bind(q.gc, 'phone')), field('Email', bind(q.gc, 'email')))),
-      h('div', { class: 'card card-pad stack' }, h('h2', null, 'Quote'), h('div', { class: 'grid g3' },
-        field('Quote date', q.id ? h('input', { value: fmtDate(q.quoteDate), disabled: true }) : bind(q, 'quoteDate', { type: 'date' }), q.id ? 'Fixed when the quote was first saved' : 'Fixed on first save'),
-        field('Valid for (days)', numIn(q, 'validityDays', { min: 1 }), validTo ? 'Until ' + fmtDate(validTo) : ''),
+      h('div', { class: 'card card-pad stack' }, h('h3', null, 'Quote'), h('div', { class: 'grid g3' },
         field('Prepared by', ro() ? h('input', { disabled: true, value: (s.signatories.find((x) => x.id === q.preparedBy) || {}).name || '' }) :
           select([['', '—'], ...s.signatories.map((x) => [x.id, `${x.name} (${x.position})`])], q.preparedBy, (v) => { q.preparedBy = v; markDirty(); })),
-        field('Conforme name', bind(q.conforme, 'name', { placeholder: q.client.name || 'Client name' }), 'Leave blank to use the client name'),
-        field('Conforme title', bind(q.conforme, 'title')))),
-      h('div', { class: 'card card-pad stack' }, h('h2', null, 'Remarks'), field('Printed under the Bill of Quantities', bind(q, 'remarks', { multiline: true, rows: 4, placeholder: 'e.g. Automatic lighting when presence is detected in: stairs, all T&B…' }))));
+        field('Valid for (days)', numIn(q, 'validityDays', { min: 1 }), validTo ? 'Until ' + fmtDate(validTo) : ''),
+        field('Quote date', q.id ? h('input', { value: fmtDate(q.quoteDate), disabled: true }) : bind(q, 'quoteDate', { type: 'date' }), q.id ? 'Fixed when first saved' : 'Fixed on first save'))),
+      h('details', { class: 'card card-pad', open: !!(q.gc.name || (q.conforme && q.conforme.name)) }, h('summary', { style: { cursor: 'pointer', fontWeight: 600 } }, 'More: general contractor and signatory (optional)'),
+        h('div', { class: 'grid g2', style: { marginTop: '12px' } }, field('General contractor', bind(q.gc, 'name')), field('Representative', bind(q.gc, 'rep')),
+          field('Conforme name', bind(q.conforme, 'name', { placeholder: q.client.name || 'Client name' }), 'Leave blank to use the client name'), field('Conforme title', bind(q.conforme, 'title')))));
   }
 
-  // ----- tab: systems -----
-  function systems() {
-    const wrap = h('div');
-    const types = app.settings.systemTypes;
-    const addBar = ro() ? null : h('div', { class: 'row', style: { marginTop: '10px' } },
-      select([['', '+ Add another system…'], ...types.map((t) => [t.key, t.name]), ['__custom', 'Custom system…']], '', (v) => {
-        if (!v) return; const t = v === '__custom' ? { name: 'New system', unit: 'lot' } : types.find((x) => x.key === v);
-        const ns = newSystem(t, true); if (v !== '__custom') ns.name = t.name + (q.systems.some((s) => s.key === v) ? ' (2)' : '');
-        q.systems.push(ns); open.add(ns.id); markDirty(); drawBody(); }, { style: { maxWidth: '320px' } }));
-    mount(wrap, h('p', { class: 'small muted', style: { marginTop: 0 } }, 'Switch on the systems for this project. Open one to add items from the catalog, apply a package, or type custom lines. Only switched-on systems are priced and printed.'),
-      q.systems.map(sysCard), addBar);
-    return wrap;
+  // ===== 2. Scope (BOQ) =====
+  function scope() {
+    const types = app.settings.systemTypes, on = enabled();
+    const removable = (x, i) => !x.key || q.systems.findIndex((y) => y.key === x.key) !== i;
+    const tiles = q.systems.map((x, i) => h('label', { class: 'tile' + (x.enabled ? ' on' : '') },
+      h('input', { type: 'checkbox', class: 'sr', checked: x.enabled, disabled: ro(), onchange: (e) => { x.enabled = e.target.checked; markDirty(); drawBody(); } }),
+      h('span', { class: 'tick' }, x.enabled ? '✓' : ''),
+      h('span', { class: 'tile-t' }, h('strong', null, x.name), h('span', { class: 'small muted' }, x.description || ' ')),
+      !ro() && removable(x, i) ? h('button', { class: 'icon-btn tile-x', title: 'Remove this system', 'aria-label': 'Remove ' + x.name, onclick: async (e) => { e.preventDefault(); if (await confirmBox('Remove system', `Remove "${x.name}" and its ${x.lines.length} lines from this quote?`, 'Remove', true)) { q.systems = q.systems.filter((y) => y !== x); markDirty(); drawBody(); } } }, '✕') : null));
+    const add = ro() ? null : select([['', '+ Add another system…'], ...types.map((t) => [t.key, t.name]), ['__custom', 'Custom system…']], '', (v) => {
+      if (!v) return; const t = v === '__custom' ? { name: 'New system', unit: 'lot' } : types.find((x) => x.key === v);
+      const ns = newSystem(t, true); if (v !== '__custom') ns.name = t.name + (q.systems.some((x) => x.key === v) ? ' (2)' : '');
+      q.systems.push(ns); markDirty(); drawBody(); }, { style: { maxWidth: '320px' } });
+    const rows = on.map((x, i) => { const amt = h('td', { class: 'num' }); refs['boq' + x.id] = amt;
+      return h('tr', null, h('td', { class: 'c-no' }, String(i + 1)), h('td', { class: 'c-name' }, bind(x, 'name')), h('td', { class: 'c-desc hide-sm' }, bind(x, 'description')),
+        h('td', { class: 'c-loc' }, bind(x, 'where', { placeholder: 'Rooms / areas' })), h('td', { class: 'c-qty' }, numIn(x, 'qty', { min: 0 })), h('td', { class: 'c-unit' }, bind(x, 'unit')), amt); });
+    return h('div', { class: 'stack' }, pageHead(2, 'What is included?', 'Tick every system for this project. These become the rows of the Bill of Quantities (Exhibit A).'),
+      h('div', { class: 'row between' }, h('div', { class: 'small' }, h('strong', null, `${on.length} of ${q.systems.length}`), ' systems ticked'),
+        ro() ? null : h('div', { class: 'row' }, h('button', { class: 'btn-sm', onclick: () => { q.systems.forEach((x) => { x.enabled = true; }); markDirty(); drawBody(); } }, 'Tick all'),
+          h('button', { class: 'btn-sm', onclick: () => { q.systems.forEach((x) => { x.enabled = false; }); markDirty(); drawBody(); } }, 'Clear'))),
+      h('div', { class: 'tiles' }, tiles), add,
+      on.length ? h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', null, h('h3', null, 'Bill of Quantities rows'), h('div', { class: 'small muted' }, 'Edit the printed names, add where devices go, and set the quantity of each row. Amounts fill in on the next page.'))),
+        h('div', { class: 'table-wrap' }, h('table', { class: 'lines' }, h('thead', null, h('tr', null, h('th', null, 'No.'), h('th', null, 'System (printed)'), h('th', { class: 'hide-sm' }, 'Short description'), h('th', null, 'Where'), h('th', { class: 'num' }, 'Qty'), h('th', null, 'Unit'), h('th', { class: 'num' }, 'Amount'))), h('tbody', null, rows)))) : null,
+      h('div', { class: 'card card-pad stack' }, h('h3', null, 'Remarks (optional)'), field('Printed under the Bill of Quantities', bind(q, 'remarks', { multiline: true, rows: 3, placeholder: 'e.g. Automatic lighting when presence is detected in: stairs, all T&B…' }))));
   }
-  function sysCard(s) {
-    const isOpen = open.has(s.id);
-    const amount = h('span', { class: 'num' }); refs['sys' + s.id] = amount;
-    const card = h('div', { class: 'sys' + (s.enabled ? '' : ' off') + (isOpen ? ' open' : '') },
-      h('div', { class: 'sys-head', onclick: () => { isOpen ? open.delete(s.id) : open.add(s.id); drawBody(); } },
-        h('span', { class: 'chev' }, '▶'), sw(s.enabled, (v) => { if (ro()) return drawBody(); s.enabled = v; if (v) open.add(s.id); markDirty(); drawBody(); }, 'Include this system'),
-        h('div', { class: 'sys-name' }, s.name, h('span', { class: 'small muted' }, `${s.lines.length} line${s.lines.length === 1 ? '' : 's'}${s.where ? ' · ' + s.where : ''}`)), amount),
-      isOpen ? sysBody(s) : null);
-    return card;
+
+  // ===== 3. Quantities (DUPA) =====
+  function quantities() {
+    const es = enabled();
+    if (!es.length) return h('div', { class: 'stack' }, pageHead(3, 'Quantities', 'Set the items and quantities of each system (Exhibit B).'),
+      h('div', { class: 'card empty' }, 'No systems are ticked yet. ', h('button', { onclick: () => goto(1) }, '← Go to Scope')));
+    const cur = curSys(); sysId = cur.id;
+    const rail = h('div', { class: 'rail' }, es.map((x) => { const sub = h('span', { class: 'small muted' }); refs['rail' + x.id] = sub;
+      return h('button', { class: 'rail-i' + (x === cur ? ' active' : ''), onclick: () => { sysId = x.id; drawBody(); } },
+        h('span', { class: 'rail-t' }, x.name, !x.lines.length ? h('span', { class: 'rail-w', title: 'No items yet' }, '!') : null), sub); }));
+    return h('div', { class: 'stack' }, pageHead(3, 'How many of each item?', 'One system at a time: choose a package or items from the catalog, then set the quantities.'),
+      h('div', { class: 'qtywrap' }, rail, h('div', { class: 'qtypanel stack' }, sysPanel(cur))));
   }
-  function sysBody(s) {
+  function sysPanel(s) {
     const pk = app.packages.filter((p) => !p.system || p.system === s.key);
-    const dir = h('div', { class: 'grid g4', style: { marginTop: '12px', background: '#FBFBFC', padding: '10px', borderRadius: '8px' } }); refs['dir' + s.id] = dir;
-    return h('div', { class: 'sys-body' },
-      h('div', { class: 'grid g4' },
-        h('div', { class: 'span2' }, field('System name (printed)', bind(s, 'name'))), field('Quantity', numIn(s, 'qty', { min: 0 })), field('Unit', bind(s, 'unit')),
-        h('div', { class: 'span2' }, field('Short description (BOQ)', bind(s, 'description'))),
-        h('div', { class: 'span2' }, field('Where (rooms / areas)', bind(s, 'where', { placeholder: 'e.g. Living, dining, 3 bedrooms' })))),
-      ro() ? null : h('div', { class: 'row', style: { marginTop: '10px' } },
-        pk.length ? select([['', 'Apply a package…'], ...pk.map((p) => [p.id, p.name])], '', (v) => { if (v) applyPackage(s, app.packages.find((p) => p.id === v)); }, { style: { maxWidth: '300px' } }) : h('span', { class: 'small muted' }, 'No packages for this system yet.'),
-        h('span', { style: { flex: 1 } }),
-        h('button', { class: 'btn-sm btn-ghost btn-danger', onclick: async () => { if (await confirmBox('Remove system', `Remove "${s.name}" and its ${s.lines.length} lines from this quote?`, 'Remove', true)) { q.systems = q.systems.filter((x) => x !== s); markDirty(); drawBody(); } } }, 'Remove system')),
-      KINDS.map((k) => linesTable(s, k)),
-      h('details', { style: { marginTop: '12px' }, open: !!Number(s.markup && s.markup.pct) },
-        h('summary', { class: 'small', style: { cursor: 'pointer' } }, 'System markup (inside Exhibit B) and client description'),
-        h('div', { class: 'grid g3', style: { marginTop: '8px' } },
-          field('Markup label', bind(s.markup, 'label')), field('Markup %', numIn(s.markup, 'pct', { min: 0 }), 'Usually 0 when markup is on the whole quote'),
+    const dir = h('div', { class: 'grid g4 sumstrip' }); refs['dir' + s.id] = dir;
+    const addCustom = (kind) => { const l = { id: uid('ln'), kind, name: '', unit: kind === 'labor' ? 'man-day' : kind === 'equipment' ? 'day' : 'pc', qty: 1, unitCost: 0, people: 1, location: '' }; s.lines.push(l); pendingFocus = 'ln-' + l.id; markDirty(); drawBody(); };
+    const tools = ro() ? null : h('div', { class: 'row' },
+      pk.length ? select([['', 'Apply a package…'], ...pk.map((p) => [p.id, p.name])], '', (v) => { if (v) applyPackage(s, app.packages.find((p) => p.id === v)); }, { style: { maxWidth: '320px' } }) : null,
+      h('button', { onclick: () => pickCatalog(s, '') }, '+ From catalog'),
+      select([['', '+ Custom line…'], ['material', 'Material'], ['labor', 'Labor'], ['equipment', 'Equipment']], '', (v) => { if (v) addCustom(v); }, { style: { width: '160px' } }));
+    return [
+      h('div', { class: 'card card-pad stack' }, h('div', { class: 'row between' }, h('div', null, h('h3', null, s.name), h('div', { class: 'small muted' }, `BOQ quantity: ${s.qty} ${s.unit || ''}${s.where ? ' · ' + s.where : ''}`)), tools),
+        s.lines.length ? KINDS.map((k) => linesTable(s, k)) : h('div', { class: 'empty', style: { padding: '24px 8px' } }, h('strong', null, 'No items yet.'), h('div', { class: 'small' }, pk.length ? 'Apply a package above for a ready-made list, or add items from the catalog.' : 'Add items from the catalog, or type a custom line.')),
+        warnBox((x) => x.text.includes('"' + s.name + '"'))),
+      s.lines.length ? h('div', { class: 'card card-pad' }, dir) : null,
+      h('details', { class: 'card card-pad', open: !!Number(s.markup && s.markup.pct) },
+        h('summary', { class: 'small', style: { cursor: 'pointer', fontWeight: 600 } }, 'Advanced: markup inside this system, client description'),
+        h('div', { class: 'grid g3', style: { marginTop: '10px' } },
+          field('Markup label', bind(s.markup, 'label')), field('Markup %', numIn(s.markup, 'pct', { min: 0 }), 'Usually 0: markup is set on the Pricing page'),
           h('div', { class: 'span3' }, field('Client-friendly description (Proposal)', bind(s, 'clientDescription', { multiline: true, rows: 3 }))))),
-      dir);
+    ];
   }
   function sysTotals(c) {
     const cell = (k, v, b) => h('div', null, h('div', { class: 'small muted' }, k), h('div', { class: 'num', style: { textAlign: 'left', fontWeight: b ? 700 : 500 } }, v));
@@ -204,24 +246,22 @@ function editor(q) {
   }
   function linesTable(s, kind) {
     const lines = s.lines.filter((l) => l.kind === kind);
+    if (!lines.length) return null;
     const sub = h('span'); refs['sec' + s.id + kind] = sub;
     const labor = kind === 'labor';
     const rows = lines.map((l) => {
       const amt = h('td', { class: 'num c-amt' }); refs['ln' + l.id] = amt;
       return h('tr', null,
-        h('td', { class: 'c-name' }, bind(l, 'name', { placeholder: 'Description' })),
+        h('td', { class: 'c-name' }, bind(l, 'name', { id: 'ln-' + l.id, placeholder: 'Description' })),
         labor ? h('td', { class: 'c-ppl' }, numIn(l, 'people', { min: 0, title: 'People' })) : h('td', { class: 'c-loc hide-sm' }, bind(l, 'location', { placeholder: 'Where' })),
         h('td', { class: 'c-qty' }, numIn(l, 'qty', { min: 0 })), h('td', { class: 'c-unit' }, bind(l, 'unit')),
         h('td', { class: 'c-cost' }, numIn(l, 'unitCost', { min: 0 })), amt,
         h('td', { class: 'c-x' }, ro() ? null : h('button', { class: 'icon-btn', title: 'Remove line', 'aria-label': 'Remove line', onclick: () => { s.lines = s.lines.filter((x) => x !== l); markDirty(); drawBody(); } }, '✕')));
     });
-    return h('div', null,
-      h('div', { class: 'sec-title' }, h('span', null, KIND_LABEL[kind]), ro() ? null : h('span', { class: 'row' },
-        h('button', { class: 'btn-sm', onclick: () => pickCatalog(s, kind) }, '+ From catalog'),
-        h('button', { class: 'btn-sm', onclick: () => { s.lines.push({ id: uid('ln'), kind, name: '', unit: labor ? 'man-day' : kind === 'equipment' ? 'day' : 'pc', qty: 1, unitCost: 0, people: 1, location: '' }); markDirty(); drawBody(); } }, '+ Custom'))),
-      lines.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'lines' },
+    return h('div', null, h('div', { class: 'sec-title' }, h('span', null, KIND_LABEL[kind])),
+      h('div', { class: 'table-wrap' }, h('table', { class: 'lines' },
         h('thead', null, h('tr', null, h('th', null, 'Description'), labor ? h('th', { class: 'num' }, 'People') : h('th', { class: 'hide-sm' }, 'Location / notes'), h('th', { class: 'num' }, 'Qty'), h('th', null, 'Unit'), h('th', { class: 'num' }, labor ? 'Rate' : 'Unit cost'), h('th', { class: 'num' }, 'Amount'), h('th'))),
-        h('tbody', null, rows), h('tfoot', null, h('tr', null, h('td', { colspan: 5 }, `Subtotal, ${KIND_ONE[kind]}`), h('td', { class: 'num' }, sub), h('td'))))) : h('div', { class: 'small muted', style: { padding: '4px 0 6px' } }, `No ${KIND_ONE[kind]} lines.`));
+        h('tbody', null, rows), h('tfoot', null, h('tr', null, h('td', { colspan: 5 }, `Subtotal, ${KIND_ONE[kind]}`), h('td', { class: 'num' }, sub), h('td'))))));
   }
   function pickCatalog(s, kind) {
     let term = '', allSys = false, k = kind;
@@ -253,16 +293,40 @@ function editor(q) {
     markDirty(); drawBody();
   }
 
-  // ----- tab: pricing -----
+  // ===== 4. Pricing =====
   function pricing() {
     const s = app.settings;
-    const totals = h('div'); refs.pricing = totals;
     const mkRows = q.markups.map((m) => {
       const amt = h('td', { class: 'num' }); refs['mk' + m.id] = amt;
       return h('tr', null, h('td', null, bind(m, 'label')), h('td', { style: { width: '90px' } }, numIn(m, 'pct', { min: 0 })), amt,
         h('td', { class: 'c-x' }, ro() ? null : h('button', { class: 'icon-btn', 'aria-label': 'Remove', onclick: () => { q.markups = q.markups.filter((x) => x !== m); markDirty(); drawBody(); } }, '✕')));
     });
-    const enabled = q.systems.filter((x) => x.enabled);
+    return h('div', { class: 'stack' }, pageHead(4, 'Markup, discount and rounding', 'These apply to the whole quote. Every percentage is taken from the subtotal; they do not stack.'),
+      warnBox((x) => ['double-markup', 'discount-big', 'negative', 'big-adjustment'].includes(x.code)),
+      h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, 'Markup'),
+        ro() ? null : select([['', 'Use a preset…'], ...s.markupPresets.map((p) => [p.id, p.name])], '', (v) => { const p = s.markupPresets.find((x) => x.id === v); if (!p) return; q.markups = clone(p.markups).map((m) => ({ id: uid('mk'), ...m })); markDirty(); drawBody(); }, { style: { width: '240px' } })),
+        q.markups.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'lines' }, h('thead', null, h('tr', null, h('th', null, 'Printed label'), h('th', { class: 'num' }, '%'), h('th', { class: 'num' }, 'Amount'), h('th'))), h('tbody', null, mkRows))) : h('div', { class: 'card-pad small muted' }, 'No markup on this quote.'),
+        ro() ? null : h('div', { class: 'card-pad row' },
+          h('button', { class: 'btn-sm', onclick: () => { q.markups.push({ id: uid('mk'), code: 'OCM', label: 'OCM (Overhead, Miscellaneous & Contingencies)', pct: 0 }); markDirty(); drawBody(); } }, '+ OCM'),
+          h('button', { class: 'btn-sm', onclick: () => { q.markups.push({ id: uid('mk'), code: 'CP', label: "CP (Contractor's Profit)", pct: 0 }); markDirty(); drawBody(); } }, '+ CP'),
+          h('button', { class: 'btn-sm', onclick: () => { q.markups.push({ id: uid('mk'), code: 'custom', label: 'Other', pct: 0 }); markDirty(); drawBody(); } }, '+ Other'))),
+      enabled().some((x) => Number(x.markup && x.markup.pct)) ? h('div', { class: 'card card-pad small' }, h('strong', null, 'Note: '), 'some systems also carry their own markup (Quantities › Advanced). Check it is intended.') : null,
+      h('div', { class: 'grid g2' },
+        h('div', { class: 'card card-pad stack' }, h('h3', null, 'Discount'), h('div', { class: 'grid g2' },
+          field('Type', ro() ? h('input', { disabled: true, value: q.discount.mode }) : select([['none', 'No discount'], ['percent', 'Percent'], ['amount', 'Fixed amount (₱)']], q.discount.mode, (v) => { q.discount.mode = v; markDirty(); drawBody(); })),
+          q.discount.mode !== 'none' ? field(q.discount.mode === 'percent' ? 'Discount %' : 'Amount (₱)', numIn(q.discount, 'value', { min: 0 })) : h('span'),
+          q.discount.mode === 'percent' ? field('Applied to', ro() ? h('input', { disabled: true, value: q.discount.base }) : select([['subtotal', 'Subtotal (before markup)'], ['afterMarkups', 'Total after markup']], q.discount.base || 'subtotal', (v) => { q.discount.base = v; markDirty(); })) : null,
+          q.discount.mode !== 'none' ? field('Printed label', bind(q.discount, 'label')) : null)),
+        h('div', { class: 'card card-pad stack' }, h('h3', null, 'Round the total'), h('div', { class: 'grid g2' },
+          field('Rounding', ro() ? h('input', { disabled: true, value: q.rounding.mode }) : select([['none', 'No rounding'], ['down', 'Round down to nearest…'], ['target', 'Set exact total…']], q.rounding.mode, (v) => { q.rounding.mode = v; markDirty(); drawBody(); })),
+          q.rounding.mode === 'down' ? field('Nearest (₱)', numIn(q.rounding, 'value', { min: 1, placeholder: 'e.g. 1000' })) : q.rounding.mode === 'target' ? field('Total (₱)', numIn(q.rounding, 'value', { min: 0 })) : h('span')),
+          h('div', { class: 'small muted' }, 'Prints as a "Rounding adjustment" line (the old "Less").'))),
+      h('div', { class: 'card card-pad' }, h('h3', { style: { marginBottom: '8px' } }, 'Totals'), (refs.totals = h('div'))));
+  }
+
+  // ===== 5. Payment =====
+  function payment() {
+    const s = app.settings;
     const payRows = q.payment.map((p, i) => {
       const amt = h('td', { class: 'num' }); refs['pay' + p.id] = amt;
       return h('tr', null, h('td', null, bind(p, 'name')), h('td', { style: { width: '90px' } }, numIn(p, 'pct', { min: 0 })), h('td', null, bind(p, 'due')), amt,
@@ -270,59 +334,55 @@ function editor(q) {
           h('button', { class: 'icon-btn', 'aria-label': 'Remove', onclick: () => { q.payment = q.payment.filter((x) => x !== p); markDirty(); drawBody(); } }, '✕')]));
     });
     const payPct = h('strong'); refs.payPct = payPct;
-    return h('div', { class: 'stack' },
-      h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', null, h('h2', null, 'Markup on the whole quote'), h('div', { class: 'small muted' }, 'BOQ level. Each % is applied to the subtotal; they do not stack.')),
-        ro() ? null : select([['', 'Use a preset…'], ...s.markupPresets.map((p) => [p.id, p.name])], '', (v) => { const p = s.markupPresets.find((x) => x.id === v); if (!p) return; q.markups = clone(p.markups).map((m) => ({ id: uid('mk'), ...m })); markDirty(); drawBody(); }, { style: { width: '240px' } })),
-        h('div', { class: 'table-wrap' }, h('table', { class: 'lines' }, h('thead', null, h('tr', null, h('th', null, 'Printed label'), h('th', { class: 'num' }, '%'), h('th', { class: 'num' }, 'Amount'), h('th'))), h('tbody', null, mkRows))),
-        ro() ? null : h('div', { class: 'card-pad row' },
-          h('button', { class: 'btn-sm', onclick: () => { q.markups.push({ id: uid('mk'), code: 'OCM', label: 'OCM (Overhead, Miscellaneous & Contingencies)', pct: 0 }); markDirty(); drawBody(); } }, '+ OCM'),
-          h('button', { class: 'btn-sm', onclick: () => { q.markups.push({ id: uid('mk'), code: 'CP', label: "CP (Contractor's Profit)", pct: 0 }); markDirty(); drawBody(); } }, '+ CP'),
-          h('button', { class: 'btn-sm', onclick: () => { q.markups.push({ id: uid('mk'), code: 'custom', label: 'Other', pct: 0 }); markDirty(); drawBody(); } }, '+ Other'))),
-      h('div', { class: 'card card-pad stack' }, h('div', null, h('h2', null, 'Markup inside systems'), h('div', { class: 'small muted' }, 'Exhibit B level: added inside each system’s unit price. Leave at 0 when using markup on the whole quote.')),
-        enabled.length ? h('div', { class: 'grid g3' }, enabled.map((x) => field(x.name, numIn(x.markup, 'pct', { min: 0 }), x.markup.label + ' %'))) : h('div', { class: 'small muted' }, 'No systems switched on.')),
-      h('div', { class: 'grid g2' },
-        h('div', { class: 'card card-pad stack' }, h('h2', null, 'Discount'), h('div', { class: 'grid g2' },
-          field('Type', ro() ? h('input', { disabled: true, value: q.discount.mode }) : select([['none', 'No discount'], ['percent', 'Percent'], ['amount', 'Fixed amount (₱)']], q.discount.mode, (v) => { q.discount.mode = v; markDirty(); drawBody(); })),
-          q.discount.mode !== 'none' ? field(q.discount.mode === 'percent' ? 'Discount %' : 'Amount (₱)', numIn(q.discount, 'value', { min: 0 })) : h('span'),
-          q.discount.mode === 'percent' ? field('Applied to', ro() ? h('input', { disabled: true, value: q.discount.base }) : select([['subtotal', 'Subtotal (before markup)'], ['afterMarkups', 'Total after markup']], q.discount.base || 'subtotal', (v) => { q.discount.base = v; markDirty(); })) : null,
-          q.discount.mode !== 'none' ? field('Printed label', bind(q.discount, 'label')) : null)),
-        h('div', { class: 'card card-pad stack' }, h('h2', null, 'Round the total'), h('div', { class: 'grid g2' },
-          field('Rounding', ro() ? h('input', { disabled: true, value: q.rounding.mode }) : select([['none', 'No rounding'], ['down', 'Round down to nearest…'], ['target', 'Set exact total…']], q.rounding.mode, (v) => { q.rounding.mode = v; markDirty(); drawBody(); })),
-          q.rounding.mode === 'down' ? field('Nearest (₱)', numIn(q.rounding, 'value', { min: 1, placeholder: 'e.g. 1000' })) : q.rounding.mode === 'target' ? field('Total (₱)', numIn(q.rounding, 'value', { min: 0 })) : h('span')),
-          h('div', { class: 'small muted' }, 'Prints as a "Rounding adjustment" line (the old "Less").'))),
-      h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', null, h('h2', null, 'Payment schedule'), h('div', { class: 'small' }, 'Total: ', payPct, h('span', { class: 'muted' }, ' (must be 100%)'))),
-        ro() ? null : select([['', 'Use a preset…'], ...s.paymentPresets.map((p) => [p.id, p.name])], '', (v) => { const p = s.paymentPresets.find((x) => x.id === v); if (!p) return; q.payment = clone(p.stages).map((x) => ({ id: uid('pay'), ...x })); markDirty(); drawBody(); }, { style: { width: '240px' } })),
+    return h('div', { class: 'stack' }, pageHead(5, 'How will the client pay?', 'Pick a common schedule or build your own. The stages must add up to 100%.'),
+      warnBox((x) => ['payment-100', 'no-payment'].includes(x.code)),
+      h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', null, h('h3', null, 'Payment schedule'), h('div', { class: 'small' }, 'Total: ', payPct, h('span', { class: 'muted' }, ' (must be 100%)'))),
+        ro() ? null : select([['', 'Use a preset…'], ...s.paymentPresets.map((p) => [p.id, p.name])], '', (v) => { const p = s.paymentPresets.find((x) => x.id === v); if (!p) return; q.payment = clone(p.stages).map((x) => ({ id: uid('pay'), ...x })); markDirty(); drawBody(); }, { style: { width: '260px' } })),
         h('div', { class: 'table-wrap' }, h('table', { class: 'lines' }, h('thead', null, h('tr', null, h('th', null, 'Stage'), h('th', { class: 'num' }, '%'), h('th', null, 'Due'), h('th', { class: 'num' }, 'Amount'), h('th'))), h('tbody', null, payRows))),
         ro() ? null : h('div', { class: 'card-pad' }, h('button', { class: 'btn-sm', onclick: () => { q.payment.push({ id: uid('pay'), name: 'Progress billing', pct: 0, due: '' }); markDirty(); drawBody(); } }, '+ Add stage'))),
-      h('div', { class: 'card card-pad' }, h('h2', { style: { marginBottom: '8px' } }, 'Totals'), totals));
+      h('div', { class: 'card card-pad' }, h('h3', { style: { marginBottom: '8px' } }, 'Totals'), (refs.totals = h('div'))));
   }
 
-  // ----- tab: documents -----
+  // ===== 6. Review =====
   function statusSelect() {
     return select([['sent', 'Sent'], ['accepted', 'Accepted'], ['lost', 'Lost']], q.status, async (v) => {
       try { Object.assign(q, await api.setStatus(q.id, v, q.version)); orig = JSON.stringify(q); toast('Status: ' + v); drawHead(); } catch (e) { handleError(e); }
     }, { style: { width: '130px' } });
   }
-  function documents() {
+  function profitBox(r) {
+    return showProfit ? h('div', { class: 'profit' }, h('div', { class: 'sum-row' }, h('span', null, 'Direct cost (lines)'), h('span', { class: 'num' }, fmtPeso(r.profit.cost))),
+      h('div', { class: 'sum-row' }, h('span', null, 'Markups and adjustments'), h('span', { class: 'num' }, fmtPeso(r.profit.margin))),
+      h('div', { class: 'sum-row', style: { color: '#fff', fontWeight: 700 } }, h('span', null, 'Margin on price'), h('span', { class: 'num' }, r.profit.marginPct.toFixed(1) + '%')),
+      h('div', { class: 'small', style: { color: '#aaa', marginTop: '4px' } }, 'Internal only. Never printed.')) : null;
+  }
+  function review() {
     const r = calculate(q), errs = r.warnings.filter((w) => w.level === 'error');
     const chosen = () => DOCS.map(([k]) => k).filter((k) => q.docs[k]);
-    return h('div', { class: 'stack' },
-      h('div', { class: 'card card-pad stack' }, h('h2', null, 'Client documents'),
-        h('div', { class: 'small muted' }, 'All documents use the same totals. The internal profit view is never printed.'),
+    const rows = r.systems.map((x, i) => h('tr', null, h('td', { class: 'c-no' }, String(i + 1)), h('td', null, h('div', null, x.name), x.where ? h('div', { class: 'small muted' }, x.where) : null),
+      h('td', { class: 'num' }, `${x.qty} ${x.unit || ''}`), h('td', { class: 'num' }, x.lines.length), (() => { const t = h('td', { class: 'num' }); refs['boq' + x.id] = t; return t; })()));
+    return h('div', { class: 'stack' }, pageHead(6, 'Review and send', 'Check the numbers, then download the documents. Everything below comes from the same calculation.'),
+      warnBox(),
+      h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, 'Summary'), h('div', { class: 'row' }, h('button', { class: 'btn-sm', onclick: () => goto(1) }, 'Edit scope'), h('button', { class: 'btn-sm', onclick: () => goto(2) }, 'Edit quantities'))),
+        h('div', { class: 'table-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', null, 'No.'), h('th', null, 'System'), h('th', { class: 'num' }, 'Qty'), h('th', { class: 'num' }, 'Items'), h('th', { class: 'num' }, 'Amount'))), h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colspan: 5, class: 'empty' }, 'No systems ticked.'))))),
+        h('div', { class: 'card-pad' }, (refs.totals = h('div'))),
+        r.payment.length ? h('div', { class: 'card-pad small', style: { borderTop: '1px solid var(--line)' } }, h('div', { class: 'muted' }, 'Payment'), r.payment.map((p) => h('div', { class: 'sum-row' }, h('span', null, `${p.name || 'Stage'} ${fmtPct(p.pct)}`), h('span', { class: 'num' }, fmtPeso(p.amount))))) : null),
+      h('div', { class: 'card card-pad stack' }, h('h3', null, 'Client documents'),
+        h('div', { class: 'small muted' }, 'The internal profit view is never printed.'),
         DOCS.map(([k, label]) => h('div', { class: 'row between', style: { borderBottom: '1px solid var(--line-2)', padding: '6px 0' } },
           h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: !!q.docs[k], onchange: (e) => { q.docs[k] = e.target.checked; markDirty(); } }), label,
             k === 'dupa' ? h('span', { class: 'small muted' }, ` (${r.systems.length} system${r.systems.length === 1 ? '' : 's'})`) : null),
           h('div', { class: 'row' }, h('button', { class: 'btn-sm', onclick: () => makePdf([k], 'open') }, 'Preview'), h('button', { class: 'btn-sm', onclick: () => makePdf([k], 'download') }, 'Download')))),
-        errs.length ? h('ul', { class: 'warn-list' }, errs.map((x) => h('li', { class: 'error' }, x.text))) : null,
         h('div', { class: 'row' }, h('button', { class: 'btn-brand', onclick: () => makePdf(chosen(), 'download') }, 'Download selected as one PDF'), h('button', { onclick: () => makePdf(chosen(), 'open') }, 'Preview selected'))),
-      h('div', { class: 'card card-pad stack' }, h('h2', null, 'Send and revisions'),
+      h('div', { class: 'card card-pad stack' }, h('h3', null, 'Send and revisions'),
         !q.id ? h('div', { class: 'small muted' }, 'Save the quote first.') : q.status === 'draft' ?
           h('div', { class: 'stack' }, h('div', { class: 'small muted' }, `"Mark as sent" freezes revision ${q.rev || 0} exactly as it is, so you can always see what the client received. Later changes go into a new revision.`),
             h('div', null, h('button', { class: 'btn-primary', disabled: dirty() || errs.length > 0, onclick: markSent }, dirty() ? 'Save before marking as sent' : errs.length ? 'Fix errors before marking as sent' : `Mark revision ${q.rev || 0} as sent`)))
           : h('div', { class: 'row' }, 'Status: ', statusSelect(), h('button', { onclick: newRevision }, 'Create revision ' + ((q.rev || 0) + 1))),
         (q.revisions || []).length ? h('table', null, h('thead', null, h('tr', null, h('th', null, 'Revision'), h('th', null, 'Sent'), h('th', { class: 'num' }, 'Total'), h('th'))),
           h('tbody', null, q.revisions.map((rv) => h('tr', null, h('td', null, 'Rev ' + rv.rev), h('td', null, fmtDate(rv.sentAt)), h('td', { class: 'num' }, fmtPeso(rv.total)),
-            h('td', { class: 'right' }, h('button', { class: 'btn-sm', onclick: async () => { try { const old = await api.getRevision(q.id, rv.rev); makePdf(chosen(), 'open', old); } catch (e) { handleError(e); } } }, 'Open sent PDFs')))))) : null));
+            h('td', { class: 'right' }, h('button', { class: 'btn-sm', onclick: async () => { try { const old = await api.getRevision(q.id, rv.rev); makePdf(chosen(), 'open', old); } catch (e) { handleError(e); } } }, 'Open sent PDFs')))))) : null),
+      h('div', { class: 'card card-pad stack' }, h('div', { class: 'row between' }, h('div', null, h('h3', null, 'Internal profit'), h('div', { class: 'small muted' }, 'For you only. Not in any document.')),
+        h('button', { class: 'btn-sm', onclick: () => { showProfit = !showProfit; drawBody(); } }, showProfit ? 'Hide' : 'Show')), (refs.profit = h('div'))));
   }
 
   async function makePdf(keys, mode, src) {
@@ -355,17 +415,16 @@ function editor(q) {
           { label: 'Reload theirs (lose my changes)', onClick: (c) => { c(); app.dirty = false; renderEditor(q.id); } },
           { label: 'Save mine as a new quote', class: 'btn-primary', onClick: (c) => { c(); saving = false; doSave(true); } }] });
       } else handleError(e);
-    } finally { saving = false; drawHead(); }
+    } finally { saving = false; drawHead(); drawBar(calculate(q)); }
   }
   async function markSent() {
     if (!(await confirmBox('Mark as sent', `Freeze revision ${q.rev || 0} as sent to the client? You will not be able to edit it; changes go into a new revision.`, 'Mark as sent'))) return;
-    try { Object.assign(q, await api.markSent(q.id, q.version)); orig = JSON.stringify(q); toast('Marked as sent'); drawTabs(); drawBody(); } catch (e) { handleError(e); }
+    try { Object.assign(q, await api.markSent(q.id, q.version)); orig = JSON.stringify(q); toast('Marked as sent'); drawStepper(); drawBody(); } catch (e) { handleError(e); }
   }
   async function newRevision() {
     if (!(await confirmBox('New revision', `Create revision ${(q.rev || 0) + 1}? Revision ${q.rev || 0} stays frozen as sent.`, 'Create'))) return;
-    try { Object.assign(q, await api.newRevision(q.id)); orig = JSON.stringify(q); toast('Revision ' + q.rev + ' created'); drawTabs(); drawBody(); } catch (e) { handleError(e); }
+    try { Object.assign(q, await api.newRevision(q.id)); orig = JSON.stringify(q); toast('Revision ' + q.rev + ' created'); drawStepper(); drawBody(); } catch (e) { handleError(e); }
   }
 
-  if (!q.id) tab = 'details';
-  drawTabs(); drawBody();
+  drawStepper(); drawBody();
 }

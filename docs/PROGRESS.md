@@ -24,6 +24,10 @@ Public file: no confidential data. Confidential work lives in the git-ignored `_
 - Checked in Chromium at 1366 px and 390 px (no horizontal scroll); all PDF pages rendered and inspected.
 - Private initial-data import file generated from the Phase 1 catalog and the company contract (not in the repo).
 
+## Quote editor as a six-page flow (done)
+
+Project → Scope (tick systems = Bill of Quantities rows) → Quantities (one system at a time = Exhibit B) → Pricing (CP/OCM, discount, rounding) → Payment → Review (documents, send, revisions, internal profit). A stepper at the top, Back/Next and the running total in a bottom bar. Reopening a saved quote lands on Review.
+
 ## Next
 
 5. Apps Script backend (login with hashed password, tokens, lockout, locking, chunked storage, backups) and security tests.
