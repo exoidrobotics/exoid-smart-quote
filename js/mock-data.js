@@ -48,6 +48,7 @@ export function demoData() {
     item('lighting', 'material', 'Smart switch, 2-gang (demo)', 'pc', 1050),
     item('lighting', 'material', 'Smart switch, 3-gang (demo)', 'pc', 1150),
     item('lighting', 'labor', 'Skilled electrician (demo)', 'man-outlet', 700),
+    item('lighting', 'labor', 'Skilled electrician (demo)', 'man-day', 1100),
     item('climate', 'material', 'IR air-conditioner controller (demo)', 'pc', 1400),
     item('climate', 'labor', 'Skilled technician (demo)', 'man-device', 350),
     item('locks', 'material', 'Smart door lock, fingerprint + PIN (demo)', 'pc', 15000),

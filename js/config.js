@@ -3,4 +3,4 @@
 export const API_URL = '';
 
 // Shown in the top bar so you can tell which version is loaded. Bumped with every update.
-export const BUILD = '2026-12-03.4';
+export const BUILD = '2026-12-04.1';

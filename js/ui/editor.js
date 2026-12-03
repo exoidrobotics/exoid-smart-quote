@@ -260,6 +260,19 @@ function editor(q) {
     return [cell('Direct cost (M + L + E)', fmtPeso(c.direct)), cell('System markup', c.markupPct ? `${fmtPct(c.markupPct)} · ${fmtPeso(c.markupAmount)}` : '—'),
       cell('Unit price', fmtPeso(c.unitPrice)), cell(`Amount (× ${c.qty} ${c.unit || ''})`, fmtPeso(c.amount), true)];
   }
+  // Labor unit: pick man-day, man-outlet or man-device. Switching also picks up the catalog rate for that unit, when there is one and the rate was not edited.
+  const LABOR_UNITS = ['man-day', 'man-outlet', 'man-device'];
+  function unitPicker(l) {
+    const opts = LABOR_UNITS.includes(l.unit) || !l.unit ? LABOR_UNITS : [...LABOR_UNITS, l.unit];
+    return select(opts.map((u) => [u, u]), l.unit || 'man-day', (v) => {
+      if (ro()) return;
+      const prev = app.catalog.find((c) => c.id === l.catalogId), norm = (x) => String(x || '').trim().toLowerCase();
+      const alt = prev && Number(l.unitCost) === Number(prev.unitCost) ? app.catalog.find((c) => c.kind === 'labor' && c.active !== false && norm(c.name) === norm(prev.name) && c.unit === v) : null;
+      l.unit = v;
+      if (alt) { l.unitCost = alt.unitCost; l.catalogId = alt.id; toast(`Rate set to ${fmtPeso(Math.round(alt.unitCost * 100))} per ${v} from the catalog.`); drawBody(); return; }
+      markDirty();
+    }, { disabled: ro(), 'aria-label': 'Labor unit' });
+  }
   function linesTable(s, kind) {
     const lines = s.lines.filter((l) => l.kind === kind);
     if (!lines.length) return null;
@@ -280,7 +293,7 @@ function editor(q) {
         h('td', { class: 'c-name' }, bind(l, 'name', { id: 'ln-' + l.id, placeholder: 'Description' })),
         labor ? h('td', { class: 'c-ppl' }, numIn(l, 'people', { min: 0, title: 'People' })) : h('td', { class: 'c-loc hide-sm' }, bind(l, 'location', { placeholder: 'Where' })),
         mat ? h('td', { class: 'c-dev', title: 'Counts as a device / outlet' }, h('input', { type: 'checkbox', checked: !!l.device, disabled: ro(), 'aria-label': 'Counts as a device', onchange: (e) => { l.device = e.target.checked; markDirty(); } })) : null,
-        qcell, h('td', { class: 'c-unit' }, bind(l, 'unit')),
+        qcell, h('td', { class: 'c-unit' }, labor ? unitPicker(l) : bind(l, 'unit')),
         days ? h('td', { class: 'c-days' }, numIn(l, 'days', { min: 0, title: 'Days' })) : null,
         h('td', { class: 'c-cost' }, numIn(l, 'unitCost', { min: 0 })), amt,
         h('td', { class: 'c-x' }, ro() ? null : h('button', { class: 'icon-btn', title: 'Remove line', 'aria-label': 'Remove line', onclick: () => { s.lines = s.lines.filter((x) => x !== l); markDirty(); drawBody(); } }, '✕')));
