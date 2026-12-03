@@ -32,6 +32,15 @@ Project → Scope (tick systems = Bill of Quantities rows) → Quantities (one s
 
 Systems can sit in a **group** (BOQ category): 1.0 General requirements with 1.1 Mobilization/Demobilization, 1.2 Temporary facilities, 1.3 Project management, 1.4 Property assessment; Rendered interactive floor plan sits under Interactive control panel. Every item has its own DUPA, and the first DUPA section can carry its own title (Transportation, Supervision, Lodging). Group and section title are editable per system type in Settings and per quote under Quantities › Advanced. Quotes saved before this change keep their flat numbering.
 
+## Backend (built, tested locally; waiting for the owner's setup)
+
+`apps-script/` implements the plan: sign-in checked on the server, random session tokens (only a hash is kept) with a 12-hour limit,
+every action token-checked, no data from GET, logout invalidates, edit conflicts warn instead of overwriting, quote numbers never reused,
+large quotes chunked under the cell limit, formula-like text stored as text, backup copy before every import, daily dated backups
+(newest 30 kept). No lockout, by the owner's choice (a short delay after a failed sign-in only). 14 backend tests (`tests/backend.test.js`,
+mutation-checked) plus a browser end-to-end run of the real app against the real backend code. `tests/live-check.mjs` checks a deployed URL.
+The app shows a first-run screen when the Sheet has no settings.
+
 ## Next
 
 5. Apps Script backend (login with hashed password, tokens, lockout, locking, chunked storage, backups) and security tests.

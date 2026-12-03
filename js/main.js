@@ -7,6 +7,7 @@ import { fmtPeso } from './engine.js';
 import { renderEditor } from './ui/editor.js';
 import { renderCatalog, renderPackages } from './ui/catalog.js';
 import { renderSettings } from './ui/settings.js';
+import { renderFirstRun } from './ui/firstrun.js';
 
 export const app = { user: null, settings: null, catalog: [], packages: [], guard: null };
 const root = () => document.getElementById('app');
@@ -107,6 +108,7 @@ async function route() {
   app.guard = null; lastHash = hash;
   if (!session()) { app.user = null; if (hash !== '#/login') { location.hash = '#/login'; return; } return renderLogin(); }
   if (!app.settings) { try { await loadBoot(); } catch (e) { handleError(e); if (!session()) return renderLogin(); return; } }
+  if (!app.settings) return renderFirstRun(route);
   const [, a, b] = hash.split('/');
   if (a === 'login') { location.hash = '#/quotes'; return; }
   if (a === 'q') return renderEditor(b === 'new' ? null : b);

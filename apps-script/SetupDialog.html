@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<style>
+  body { font: 14px/1.4 Arial, sans-serif; margin: 16px; color: #1b1b1f; }
+  label { display: block; margin: 10px 0 3px; font-weight: bold; font-size: 12px; }
+  input { width: 100%; box-sizing: border-box; padding: 7px; font-size: 14px; border: 1px solid #bbb; border-radius: 4px; }
+  button { margin-top: 14px; padding: 8px 16px; font-size: 14px; background: #1b1b1f; color: #fff; border: 0; border-radius: 4px; cursor: pointer; }
+  button:disabled { opacity: .5; }
+  #msg { margin-top: 10px; min-height: 20px; }
+  .err { color: #c53030; } .ok { color: #1e8e5a; }
+  small { color: #666; }
+</style>
+</head>
+<body>
+  <label for="code">User code</label>
+  <input id="code" autocomplete="off" placeholder="letters and digits">
+  <label for="name">Name shown in the app</label>
+  <input id="name" autocomplete="off">
+  <label for="pw">Password <small>(at least 10 characters)</small></label>
+  <input id="pw" type="password" autocomplete="new-password">
+  <label for="pw2">Repeat password</label>
+  <input id="pw2" type="password" autocomplete="new-password">
+  <button id="go" onclick="save()">Save</button>
+  <div id="msg"></div>
+<script>
+  function save() {
+    var b = document.getElementById('go'), m = document.getElementById('msg');
+    b.disabled = true; m.className = ''; m.textContent = 'Saving…';
+    google.script.run
+      .withSuccessHandler(function (t) { m.className = 'ok'; m.textContent = t; document.getElementById('pw').value = ''; document.getElementById('pw2').value = ''; b.disabled = false; })
+      .withFailureHandler(function (e) { m.className = 'err'; m.textContent = e.message || String(e); b.disabled = false; })
+      .setupUser(document.getElementById('code').value, document.getElementById('name').value, document.getElementById('pw').value, document.getElementById('pw2').value);
+  }
+</script>
+</body>
+</html>
