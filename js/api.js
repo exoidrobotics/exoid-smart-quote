@@ -48,6 +48,7 @@ export const api = {
   deleteQuote: (id) => call('deleteQuote', { id }),
   restoreQuote: (id) => call('restoreQuote', { id }),
   saveCatalog: (items) => call('saveCatalog', { items }),
+  deleteCatalog: (ids) => call('deleteCatalog', { ids }),
   savePackages: (packages) => call('savePackages', { packages }),
   saveSettings: (settings) => call('saveSettings', { settings }),
   exportAll: () => call('exportAll'),

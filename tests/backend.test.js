@@ -191,3 +191,22 @@ test('the setup dialog function checks the confirmation and hides nothing in log
   assert.equal(b.login('OWNER', 'a very long made-up password').ok, true);
   assert.ok(!b.calls.errors.join('').includes('made-up password'));
 });
+
+test('catalog delete: removes rows, prunes packages, leaves saved quotes alone, needs a token', () => {
+  const { b, t1 } = ready(); b.call('saveSettings', { settings: settings() }, t1);
+  const items = b.call('saveCatalog', { items: ['A', 'B', 'C', 'D'].map((n) => ({ name: 'Item ' + n, kind: 'material', unit: 'pc', unitCost: 100, system: 's' })) }, t1).data;
+  assert.equal(items.length, 4);
+  b.call('savePackages', { packages: [{ id: 'p1', name: 'P', lines: [{ catalogId: items[0].id, qty: 1 }, { catalogId: items[1].id, qty: 2 }, { catalogId: items[2].id, qty: 3 }] }, { id: 'p2', name: 'Q', lines: [{ catalogId: items[0].id, qty: 1 }] }] }, t1);
+  const q = b.call('saveQuote', { quote: quote({ systems: [{ name: 'S', lines: [{ name: 'Item A', unitCost: 100, qty: 4, catalogId: items[0].id }] }] }) }, t1).data;
+  assert.equal(b.call('deleteCatalog', { ids: [items[0].id] }, undefined).error.code, 'auth');
+  assert.equal(b.call('deleteCatalog', { ids: [] }, t1).error.code, 'bad');
+  const r = b.call('deleteCatalog', { ids: [items[0].id, items[2].id, 'cat_does_not_exist'] }, t1).data;
+  assert.equal(r.removed, 2);
+  assert.deepEqual(b.call('bootstrap', {}, t1).data.catalog.map((c) => c.name), ['Item B', 'Item D']);
+  assert.deepEqual(r.packages[0].lines.map((l) => l.catalogId), [items[1].id], 'package lines for deleted items are removed');
+  assert.deepEqual(r.packages[1].lines, [], 'a package that only held deleted items is kept, now empty');
+  assert.deepEqual(b.call('bootstrap', {}, t1).data.packages, r.packages, 'and the packages are saved');
+  const kept = b.call('getQuote', { id: q.id }, t1).data; assert.equal(kept.systems[0].lines[0].name, 'Item A'); assert.equal(kept.systems[0].lines[0].unitCost, 100);
+  assert.equal(b.call('saveCatalog', { items: [{ ...items[1], unitCost: 250.5 }] }, t1).data.find((c) => c.id === items[1].id).unitCost, 250.5, 'inline price edit saves one item');
+  assert.equal(b.call('bootstrap', {}, t1).data.catalog.length, 2, 'and does not bring deleted items back');
+});

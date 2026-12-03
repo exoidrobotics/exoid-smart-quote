@@ -94,6 +94,11 @@ export async function mockApi(action, p, token) {
       for (const it of p.items) { if (!it.id) it.id = rid('cat'); const i = db.catalog.findIndex((c) => c.id === it.id); it.updatedAt = now(); if (i >= 0) db.catalog[i] = it; else db.catalog.push(it); }
       save(); return db.catalog;
     }
+    case 'deleteCatalog': {
+      const drop = new Set((p.ids || []).map(String)); db.catalog = db.catalog.filter((c) => !drop.has(c.id));
+      db.packages.forEach((k) => { k.lines = (k.lines || []).filter((l) => !drop.has(l.catalogId)); });     // packages never point at a deleted item
+      save(); return { removed: drop.size, packages: db.packages };
+    }
     case 'savePackages': db.packages = p.packages; save(); return db.packages;
     case 'saveSettings': db.settings = p.settings; save(); return db.settings;
     case 'exportAll': return { format: 'exoid-smart-quote', version: 1, exportedAt: now(), settings: db.settings, catalog: db.catalog, packages: db.packages, quotes: db.quotes, revisions: db.revisions };

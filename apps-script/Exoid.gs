@@ -63,6 +63,7 @@ var ACTIONS_ = {
   deleteQuote:    [true,  function (u, p) { return setDeleted_(u, p, true); }],
   restoreQuote:   [true,  function (u, p) { return setDeleted_(u, p, false); }],
   saveCatalog:    [true,  function (u, p) { return saveCatalog_(p); }],
+  deleteCatalog:  [true,  function (u, p) { return deleteCatalog_(u, p); }],
   savePackages:   [true,  function (u, p) { return savePackages_(p); }],
   saveSettings:   [true,  function (u, p) { return saveSettings_(p); }],
   importAll:      [true,  function (u, p) { return importAll_(u, p); }]
@@ -321,6 +322,23 @@ function saveCatalog_(p) {
   });
   catalogWriteAll_(cur);
   return catalogRead_();
+}
+function deleteCatalog_(user, p) {
+  var ids = Array.isArray(p.ids) ? p.ids.map(String).filter(Boolean) : [];
+  if (!ids.length || ids.length > 2000) throw fail_('bad', 'Nothing to delete.');
+  var drop = {}; ids.forEach(function (i) { drop[i] = 1; });
+  var cur = catalogRead_(), keep = cur.filter(function (c) { return !drop[c.id]; });
+  catalogWriteAll_(keep);
+  // Packages must not point at deleted items. Saved quotes keep their own copy of every line, so they are not touched.
+  var packages = getPackages_(), changed = false;
+  packages.forEach(function (k) {
+    var before = (k.lines || []).length;
+    k.lines = (k.lines || []).filter(function (l) { return !drop[l.catalogId]; });
+    if (k.lines.length !== before) changed = true;
+  });
+  if (changed) blobWrite_(sheet_('Config'), 'packages', JSON.stringify(packages));
+  log_(user, 'catalog-delete', (cur.length - keep.length) + ' item(s)');
+  return { removed: cur.length - keep.length, packages: packages };
 }
 function savePackages_(p) {
   if (!Array.isArray(p.packages) || p.packages.length > 1000) throw fail_('bad', 'Invalid packages.');

@@ -8,23 +8,72 @@ const sysName = (k) => (app.settings.systemTypes.find((s) => s.key === k) || { n
 const sysOptions = () => [['', '— Any system —'], ...app.settings.systemTypes.map((s) => [s.key, s.name])];
 
 // ---------- catalog ----------
+// A button that needs a second click within 4 seconds (no pop-up): "Delete" -> "Sure?" -> done.
+function armed(label, onConfirm, attrs = {}) {
+  let timer = null;
+  const btn = h('button', { ...attrs, onclick: (e) => {
+    e.stopPropagation();
+    if (btn.dataset.armed) { clearTimeout(timer); delete btn.dataset.armed; btn.textContent = label; btn.classList.remove('armed'); return onConfirm(); }
+    btn.dataset.armed = '1'; btn.textContent = 'Sure?'; btn.classList.add('armed');
+    timer = setTimeout(() => { delete btn.dataset.armed; btn.textContent = label; btn.classList.remove('armed'); }, 4000);
+  } }, label);
+  return btn;
+}
+const unknownAction = (e) => /unknown action/i.test(e && e.message || '');
+
 export function renderCatalog() {
   let term = '', sys = '', kind = '', dev = '', showRetired = false;
-  const tbody = h('tbody'), count = h('span', { class: 'muted small' });
-  const draw = () => {
+  const selected = new Set();
+  const tbody = h('tbody'), count = h('span', { class: 'muted small' }), bulk = h('div', { class: 'row', style: { marginBottom: '10px' } });
+  const visible = () => {
     const t = term.toLowerCase();
-    const rows = app.catalog.filter((c) => (showRetired || c.active !== false) && (!sys || c.system === sys) && (!kind || c.kind === kind) && (!dev || (dev === 'yes') === !!c.device)
+    return app.catalog.filter((c) => (showRetired || c.active !== false) && (!sys || c.system === sys) && (!kind || c.kind === kind) && (!dev || (dev === 'yes') === !!c.device)
       && (!t || [c.name, c.brand, c.model, c.notes].join(' ').toLowerCase().includes(t)))
       .sort((a, b) => sysName(a.system).localeCompare(sysName(b.system)) || a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
+  };
+  const remove = async (ids, label) => {
+    try {
+      const r = await api.deleteCatalog(ids);
+      const gone = new Set(ids); app.catalog = app.catalog.filter((c) => !gone.has(c.id)); if (r && r.packages) app.packages = r.packages;
+      ids.forEach((i) => selected.delete(i)); toast(`Deleted ${label}. Saved quotes keep their prices.`); draw();
+    } catch (e) { if (unknownAction(e)) toast('Delete needs the updated script: paste the latest Exoid.gs into Apps Script and redeploy (see the how-to).', true); else handleError(e); }
+  };
+  // Price edited right in the table: saves when you leave the field or press Enter.
+  const priceCell = (c) => {
+    const inp = h('input', { type: 'number', step: 'any', min: 0, class: 'num price-in', value: c.unitCost, 'aria-label': 'Unit cost of ' + c.name,
+      onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); if (e.key === 'Escape') { e.target.value = c.unitCost; e.target.blur(); } },
+      onchange: async (e) => {
+        const v = e.target.value, n = Number(v);
+        if (v === '' || !(n >= 0)) { e.target.value = c.unitCost; return toast('Enter a price of 0 or more.', true); }
+        if (n === Number(c.unitCost)) return;
+        const prev = c.unitCost; c.unitCost = n; inp.classList.add('saving'); inp.disabled = true;
+        try { await api.saveCatalog([c]); inp.classList.add('saved'); setTimeout(() => inp.classList.remove('saved'), 1500); }
+        catch (er) { c.unitCost = prev; inp.value = prev; handleError(er); }
+        finally { inp.classList.remove('saving'); inp.disabled = false; }
+      } });
+    return h('td', { class: 'c-price', onclick: (e) => e.stopPropagation() }, inp);
+  };
+  const draw = () => {
+    const rows = visible(), shown = rows.slice(0, 500);
     count.textContent = `${rows.length} of ${app.catalog.length} items`;
-    mount(tbody, rows.slice(0, 500).map((c) => h('tr', { class: 'clickable', onclick: () => editItem(c) },
+    mount(tbody, shown.map((c) => h('tr', { class: 'clickable', onclick: () => editItem(c) },
+      h('td', { class: 'c-sel', onclick: (e) => e.stopPropagation() }, h('input', { type: 'checkbox', checked: selected.has(c.id), 'aria-label': 'Select ' + c.name, onchange: (e) => { e.target.checked ? selected.add(c.id) : selected.delete(c.id); drawBulk(); } })),
       h('td', null, h('div', null, c.name, c.active === false ? h('span', { class: 'chip deleted' }, ' retired') : null), h('div', { class: 'small muted' }, [c.brand, c.model].filter(Boolean).join(' · '))),
-      h('td', { class: 'hide-sm' }, sysName(c.system)), h('td', null, KL[c.kind]), h('td', { class: 'c-dev', onclick: (e) => e.stopPropagation(), title: 'Counts as a device / outlet' }, c.kind === 'material' ? h('input', { type: 'checkbox', checked: !!c.device, 'aria-label': 'Device: ' + c.name, onchange: async (e) => { c.device = e.target.checked; try { app.catalog = await api.saveCatalog([c]); toast(c.device ? 'Tagged as device' : 'Not a device'); } catch (er) { c.device = !c.device; e.target.checked = c.device; handleError(er); } } }) : null), h('td', null, c.unit), h('td', { class: 'num' }, fmtPeso(Math.round((Number(c.unitCost) || 0) * 100))),
-      h('td', { class: 'hide-sm small muted' }, c.updatedAt ? new Date(c.updatedAt).toLocaleDateString('en-PH') : ''))));
-    if (!rows.length) mount(tbody, h('tr', null, h('td', { colspan: 7, class: 'empty' }, 'No items match.')));
+      h('td', { class: 'hide-sm' }, sysName(c.system)), h('td', null, KL[c.kind]),
+      h('td', { class: 'c-dev', onclick: (e) => e.stopPropagation(), title: 'Counts as a device / outlet' }, c.kind === 'material' ? h('input', { type: 'checkbox', checked: !!c.device, 'aria-label': 'Device: ' + c.name, onchange: async (e) => { c.device = e.target.checked; try { await api.saveCatalog([c]); toast(c.device ? 'Tagged as device' : 'Not a device'); } catch (er) { c.device = !c.device; e.target.checked = c.device; handleError(er); } } }) : null),
+      h('td', null, c.unit), priceCell(c),
+      h('td', { class: 'hide-sm small muted' }, c.updatedAt ? new Date(c.updatedAt).toLocaleDateString('en-PH') : ''),
+      h('td', { class: 'c-del', onclick: (e) => e.stopPropagation() }, armed('Delete', () => remove([c.id], `"${c.name}"`), { class: 'btn-sm btn-ghost btn-danger', title: 'Delete this item', 'aria-label': 'Delete ' + c.name })))));
+    if (!rows.length) mount(tbody, h('tr', null, h('td', { colspan: 9, class: 'empty' }, 'No items match.')));
+    drawBulk();
+  };
+  const drawBulk = () => {
+    const rows = visible(), n = selected.size;
+    mount(bulk, h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: rows.length > 0 && rows.every((c) => selected.has(c.id)), onchange: (e) => { rows.forEach((c) => (e.target.checked ? selected.add(c.id) : selected.delete(c.id))); draw(); } }), 'Select all shown'),
+      n ? [h('span', { class: 'small' }, `${n} selected`), armed(`Delete ${n} selected`, () => remove([...selected], `${n} items`), { class: 'btn-sm btn-danger' }), h('button', { class: 'btn-sm btn-ghost', onclick: () => { selected.clear(); draw(); } }, 'Clear')] : null);
   };
   page('catalog',
-    h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Catalog'), h('div', { class: 'small muted' }, 'Unit costs before markup, VAT exclusive. Changing a price here never changes quotes already saved.')),
+    h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Catalog'), h('div', { class: 'small muted' }, 'Unit costs before markup, VAT exclusive. Type a new price in the table and press Enter. Changing or deleting items never changes quotes already saved.')),
       h('button', { class: 'btn-brand', onclick: () => editItem(null) }, '+ New item')),
     h('div', { class: 'card card-pad row', style: { marginBottom: '12px' } },
       h('input', { type: 'search', placeholder: 'Search name, brand, model', style: { flex: 2, minWidth: '200px' }, oninput: (e) => { term = e.target.value; draw(); } }),
@@ -32,7 +81,8 @@ export function renderCatalog() {
       select([['', 'All kinds'], ...KINDS.map((k) => [k, KL[k]])], kind, (v) => { kind = v; draw(); }, { style: { width: '140px' } }),
       select([['', 'Device or not'], ['yes', 'Devices only'], ['no', 'Not devices']], dev, (v) => { dev = v; draw(); }, { style: { width: '150px' } }),
       h('label', { class: 'row small' }, h('input', { type: 'checkbox', onchange: (e) => { showRetired = e.target.checked; draw(); } }), 'Show retired'), count),
-    h('div', { class: 'card table-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', { class: 'hide-sm' }, 'System'), h('th', null, 'Kind'), h('th', { title: 'Tick the products that count as a device or outlet. Labor per outlet/device uses their total.' }, 'Device'), h('th', null, 'Unit'), h('th', { class: 'num' }, 'Unit cost'), h('th', { class: 'hide-sm' }, 'Updated'))), tbody)));
+    bulk,
+    h('div', { class: 'card table-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th'), h('th', null, 'Item'), h('th', { class: 'hide-sm' }, 'System'), h('th', null, 'Kind'), h('th', { title: 'Tick the products that count as a device or outlet. Labor per outlet/device uses their total.' }, 'Device'), h('th', null, 'Unit'), h('th', { class: 'num' }, 'Unit cost (₱)'), h('th', { class: 'hide-sm' }, 'Updated'), h('th'))), tbody)));
   draw();
 
   function editItem(orig) {

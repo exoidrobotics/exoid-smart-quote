@@ -3,4 +3,4 @@
 export const API_URL = 'https://script.google.com/macros/s/AKfycbxO4jC9Oqp7jUSSAToVFlchJccYBWy7w7cdjbu7atSB-onkIQXLyUwGNpPWMfZhQN6Z/exec';
 
 // Shown in the top bar so you can tell which version is loaded. Bumped with every update.
-export const BUILD = '2026-12-04.3';
+export const BUILD = '2026-12-04.4';
