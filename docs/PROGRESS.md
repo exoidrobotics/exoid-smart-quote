@@ -28,6 +28,10 @@ Public file: no confidential data. Confidential work lives in the git-ignored `_
 
 Project → Scope (tick systems = Bill of Quantities rows) → Quantities (one system at a time = Exhibit B) → Pricing (CP/OCM, discount, rounding) → Payment → Review (documents, send, revisions, internal profit). A stepper at the top, Back/Next and the running total in a bottom bar. Reopening a saved quote lands on Review.
 
+## Groups and per-item DUPAs (done)
+
+Systems can sit in a **group** (BOQ category): 1.0 General requirements with 1.1 Mobilization/Demobilization, 1.2 Temporary facilities, 1.3 Project management, 1.4 Property assessment; Rendered interactive floor plan sits under Interactive control panel. Every item has its own DUPA, and the first DUPA section can carry its own title (Transportation, Supervision, Lodging). Group and section title are editable per system type in Settings and per quote under Quantities › Advanced. Quotes saved before this change keep their flat numbering.
+
 ## Next
 
 5. Apps Script backend (login with hashed password, tokens, lockout, locking, chunked storage, backups) and security tests.

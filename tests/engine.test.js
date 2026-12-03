@@ -1,7 +1,7 @@
 // Engine tests. MADE-UP data only. Run: node --test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calculate, calcSystem, lineAmount, roundCents, toCents, pct, fmtPeso, fmtNum } from '../js/engine.js';
+import { calculate, calcSystem, lineAmount, roundCents, toCents, pct, fmtPeso, fmtNum, boqRows, orderedSystems } from '../js/engine.js';
 
 const L = (kind, name, qty, unitCost, people) => ({ kind, name, qty, unitCost, people });
 const sys = (name, lines, extra = {}) => ({ id: name, name, enabled: true, qty: 1, unit: 'lot', lines, ...extra });
@@ -72,4 +72,13 @@ test('formatting: peso sign, thousands, negative', () => {
   assert.equal(fmtPeso(10895000), '₱108,950.00');
   assert.equal(fmtPeso(-163500), '−₱1,635.00');
   assert.equal(fmtNum(5), '0.05');
+});
+
+test('numbering: categories group their items, loose systems get their own number', () => {
+  const a = { name: 'Mobilization', category: 'General requirements' }, b = { name: 'Lighting' }, c = { name: 'Project management', category: 'General requirements' },
+    d = { name: 'Control panels', category: 'Control' }, e = { name: 'Floor plan', category: 'control' };
+  const rows = boqRows([a, b, c, d, e]);
+  assert.deepEqual(rows.map((r) => (r.type === 'cat' ? r.no + ' ' + r.name : r.no + ' ' + r.sys.name)),
+    ['1.0 General requirements', '1.1 Mobilization', '1.2 Project management', '2 Lighting', '3.0 Control', '3.1 Control panels', '3.2 Floor plan']);
+  assert.deepEqual(orderedSystems([a, b, c]).map((x) => x.name), ['Mobilization', 'Project management', 'Lighting']);
 });

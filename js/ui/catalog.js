@@ -75,7 +75,7 @@ export function renderPackages() {
     const results = h('div', { class: 'pick-list', style: { maxHeight: '220px' } });
     const drawResults = () => {
       const t = term.toLowerCase();
-      mount(results, app.catalog.filter((c) => c.active !== false && (!p.system || c.system === p.system || c.system === 'general') && (!t || c.name.toLowerCase().includes(t))).slice(0, 80).map((c) =>
+      mount(results, app.catalog.filter((c) => c.active !== false && (!p.system || c.system === p.system) && (!t || c.name.toLowerCase().includes(t))).slice(0, 80).map((c) =>
         h('div', { class: 'pick-item' }, h('div', { class: 'grow' }, c.name, h('div', { class: 'small muted' }, `${KL[c.kind]} · ${c.unit}`)), h('button', { class: 'btn-sm', onclick: () => { p.lines.push({ catalogId: c.id, qty: 1 }); drawLines(); } }, 'Add'))));
     };
     modal({ title: orig ? 'Edit package' : 'New package', wide: true, body: h('div', { class: 'stack' },

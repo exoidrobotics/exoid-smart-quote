@@ -1,22 +1,27 @@
 // DEMO DATA ONLY. Every name, price, rate, term and text below is made up for trying the app.
 // Real catalog, prices, presets, bank details and document wording are imported after login into the private Sheet.
 
+// [key, name, unit, short description, category (groups items in the BOQ), first DUPA section title]
 const SYS = [
-  ['general', 'General requirements', 'lot', 'Mobilization, supervision and project management'],
-  ['server', 'Server and network', 'lot', 'Local automation server, network switch and access points'],
-  ['lighting', 'Smart lighting', 'lot', 'Smart switches for lighting control'],
-  ['climate', 'Smart climate', 'lot', 'Air-conditioner control'],
-  ['locks', 'Smart door locks', 'lot', 'Keyless door locks'],
-  ['covers', 'Smart covers', 'lot', 'Motorized curtains and blinds'],
-  ['panel', 'Interactive control panel', 'lot', 'Wall-mounted touch panels'],
-  ['presence', 'Presence sensors', 'lot', 'Occupancy detection for automations'],
-  ['alarm', 'Entry and alarm system', 'lot', 'Door and window sensors with alarm'],
-  ['voice', 'Voice command', 'lot', 'Voice assistant speakers'],
-  ['cctv', 'Surveillance cameras (CCTV)', 'lot', 'IP cameras with recorder'],
-  ['gate', 'Smart automatic gate', 'lot', 'Gate motor and access control'],
-  ['wifi', 'Wi-Fi system', 'lot', 'Whole-house Wi-Fi coverage'],
-  ['film', 'Smart film (switchable glass)', 'lot', 'Switchable privacy film'],
-  ['wiring', 'Supplementary wiring', 'lot', 'Conduits, wires and power leads'],
+  ['mobilization', 'Mobilization/Demobilization', 'lot', 'Logistics, manpower transfer, staging', 'General requirements', 'Transportation'],
+  ['temporary-facilities', 'Temporary facilities', 'lot', 'On-site lodging and storage', 'General requirements', 'Lodging'],
+  ['project-management', 'Project management', 'lot', 'Supervision and quality checks', 'General requirements', 'Supervision'],
+  ['property-assessment', 'Property assessment', 'lot', 'Site inspection and electrical load audit', 'General requirements', ''],
+  ['server', 'Server and network', 'lot', 'Local automation server, network switch and access points', '', ''],
+  ['lighting', 'Smart lighting', 'lot', 'Smart switches for lighting control', '', ''],
+  ['climate', 'Smart climate', 'lot', 'Air-conditioner control', '', ''],
+  ['locks', 'Smart door locks', 'lot', 'Keyless door locks', '', ''],
+  ['covers', 'Smart covers', 'lot', 'Motorized curtains and blinds', '', ''],
+  ['panel', 'Control panels', 'lot', 'Wall-mounted touch panels', 'Interactive control panel', ''],
+  ['floorplan', 'Rendered interactive floor plan', 'lot', 'Interactive digital twin of the floor plan', 'Interactive control panel', ''],
+  ['presence', 'Presence sensors', 'lot', 'Occupancy detection for automations', '', ''],
+  ['alarm', 'Entry and alarm system', 'lot', 'Door and window sensors with alarm', '', ''],
+  ['voice', 'Voice command', 'lot', 'Voice assistant speakers', '', ''],
+  ['cctv', 'Surveillance cameras (CCTV)', 'lot', 'IP cameras with recorder', '', ''],
+  ['gate', 'Smart automatic gate', 'lot', 'Gate motor and access control', '', ''],
+  ['wifi', 'Wi-Fi system', 'lot', 'Whole-house Wi-Fi coverage', '', ''],
+  ['film', 'Smart film (switchable glass)', 'lot', 'Switchable privacy film', '', ''],
+  ['wiring', 'Supplementary wiring', 'lot', 'Conduits, wires and power leads', '', ''],
 ];
 
 let n = 0;
@@ -25,9 +30,16 @@ const item = (system, kind, name, unit, unitCost, brand = '') => ({ id: 'cat_dem
 export function demoData() {
   n = 0;
   const catalog = [
-    item('general', 'material', 'Transportation and hauling (demo)', 'lot', 5000),
-    item('general', 'material', 'Project supervision (demo)', 'day', 900),
-    item('general', 'equipment', 'Service vehicle (demo)', 'day', 300),
+    item('mobilization', 'material', 'Fuel consumption (demo)', 'km', 14),
+    item('mobilization', 'material', 'Toll fees (demo)', 'trip', 160),
+    item('mobilization', 'equipment', 'Transport vehicle (demo)', 'day', 250),
+    item('temporary-facilities', 'material', 'Dormitory rental (demo)', 'day', 160),
+    item('project-management', 'material', 'Project supervisor (demo)', 'day', 900),
+    item('project-management', 'equipment', 'Project laptop (demo)', 'day', 100),
+    item('property-assessment', 'labor', 'Attendance fee, site assessment (demo)', 'lot', 2500),
+    item('floorplan', 'material', 'Rendered interactive floor plan (demo)', 'sqm', 110),
+    item('floorplan', 'labor', 'IT specialist (demo)', 'man-day', 900),
+    item('floorplan', 'equipment', 'Workstation PC (demo)', 'day', 110),
     item('server', 'material', 'Mini PC automation server (demo)', 'pc', 18000),
     item('server', 'material', 'Gigabit network switch, 8-port (demo)', 'pc', 2500),
     item('server', 'material', 'Zigbee coordinator (demo)', 'pc', 2200),
@@ -53,7 +65,8 @@ export function demoData() {
     item('wifi', 'material', 'Wi-Fi 6 ceiling access point (demo)', 'pc', 4500),
     item('wiring', 'material', 'Electrical wire, 2.0 mm² (demo)', 'roll', 2600),
     item('wiring', 'material', 'PVC conduit, 20 mm (demo)', 'length', 90),
-    item('general', 'equipment', 'Miscellaneous tools (demo)', 'day', 600),
+    item('lighting', 'equipment', 'Miscellaneous tools (demo)', 'day', 600),
+    item('cctv', 'equipment', 'Ladder and tools (demo)', 'day', 600),
   ];
   const byName = (s) => catalog.find((c) => c.name.startsWith(s)).id;
   const packages = [
@@ -61,16 +74,17 @@ export function demoData() {
       { catalogId: byName('Smart switch, 1-gang'), qty: 8 }, { catalogId: byName('Smart switch, 2-gang'), qty: 4 },
       { catalogId: byName('Smart switch, 3-gang'), qty: 2 }, { catalogId: byName('Skilled electrician'), qty: 14 },
       { catalogId: byName('Miscellaneous tools'), qty: 3 }] },
+    { id: 'pkg_demo_3', name: 'Mobilization, 40 km site (demo)', system: 'mobilization', lines: [{ catalogId: byName('Fuel consumption'), qty: 40 }, { catalogId: byName('Transport vehicle'), qty: 7 }] },
     { id: 'pkg_demo_2', name: '4-camera CCTV (demo)', system: 'cctv', lines: [
       { catalogId: byName('4MP PoE'), qty: 4 }, { catalogId: byName('8-channel'), qty: 1 }, { catalogId: byName('1 TB'), qty: 1 },
-      { catalogId: byName('Miscellaneous tools'), qty: 2 }] },
+      { catalogId: byName('Ladder and tools'), qty: 2 }] },
   ];
   const settings = {
     company: { name: 'Exoid Robotics', legalName: 'Exoid Robotics (demo legal name)', address: 'Demo address, set in Settings', phone: '+63 900 000 0000', email: 'demo@example.com', website: 'www.exoidrobotics.com', logo: '' },
     signatories: [{ id: 'sig_demo_1', name: 'Engr. Demo Preparer', position: 'Project Engineer' }, { id: 'sig_demo_2', name: 'Demo Director', position: 'Managing Director' }],
     bank: { bank: 'Demo Bank', accountName: 'Demo Account Name', accountNumber: '0000-0000-0000', notes: '' },
     defaults: { validityDays: 30, quotePrefix: 'EXR', nextNumber: 1, projectTypes: ['Smart home', 'Custom smart home', 'Commercial', 'Government'] },
-    systemTypes: SYS.map(([key, name, unit, description]) => ({ key, name, unit, description, clientDescription: `${description}. (Demo client-friendly description: write yours in Settings.)` })),
+    systemTypes: SYS.map(([key, name, unit, description, category, matLabel]) => ({ key, name, unit, description, category, matLabel, clientDescription: `${description}. (Demo client-friendly description: write yours in Settings.)` })),
     markupPresets: [
       { id: 'mp_demo_1', name: 'Demo: OCM 8% + CP 12%', markups: [{ code: 'OCM', label: 'OCM (Overhead, Miscellaneous & Contingencies)', pct: 8 }, { code: 'CP', label: "CP (Contractor's Profit)", pct: 12 }] },
       { id: 'mp_demo_2', name: 'Demo: CP 15% only', markups: [{ code: 'CP', label: "CP (Contractor's Profit)", pct: 15 }] },
@@ -102,15 +116,16 @@ export function demoQuote(settings, catalog) {
   const c = (s) => catalog.find((x) => x.name.startsWith(s));
   const line = (s, qty, extra = {}) => { const it = c(s); return { id: 'ln_' + Math.random().toString(36).slice(2, 9), kind: it.kind, name: it.name, unit: it.unit, unitCost: it.unitCost, qty, location: '', catalogId: it.id, people: 1, ...extra }; };
   const st = (k) => settings.systemTypes.find((s) => s.key === k);
-  const sys = (k, lines, extra = {}) => ({ id: 'sys_' + k, key: k, name: st(k).name, description: st(k).description, clientDescription: st(k).clientDescription, unit: 'lot', qty: 1, enabled: true, where: '', lines, ...extra });
+  const sys = (k, lines, extra = {}) => ({ id: 'sys_' + k, key: k, name: st(k).name, description: st(k).description, clientDescription: st(k).clientDescription, category: st(k).category || '', matLabel: st(k).matLabel || '', unit: 'lot', qty: 1, enabled: true, where: '', lines, ...extra });
   return {
     client: { name: 'Juan and Maria Dela Paz (demo)', address: '123 Example Street, Sample Village, Example City', phone: '', email: '' },
     project: { name: 'Sample Residence Smart Home (demo)', address: '123 Example Street, Sample Village, Example City', type: 'Smart home' },
     gc: { name: '', rep: '', phone: '', email: '' },
     systems: [
-      sys('general', [line('Transportation', 1), line('Project supervision', 20), line('Service vehicle', 10)]),
+      sys('mobilization', [line('Fuel consumption', 40), line('Transport vehicle', 7)]),
+      sys('project-management', [line('Project supervisor', 7)]),
       sys('lighting', [line('Smart switch, 1-gang', 8, { location: 'Bedrooms, hallway' }), line('Smart switch, 2-gang', 4, { location: 'Living, dining' }), line('Skilled electrician', 12), line('Miscellaneous tools', 3)], { where: 'Living, dining, kitchen, 3 bedrooms, hallway' }),
-      sys('cctv', [line('4MP PoE', 4, { location: 'Gate, garage, back yard, side' }), line('8-channel', 1), line('1 TB', 1), line('Miscellaneous tools', 2)]),
+      sys('cctv', [line('4MP PoE', 4, { location: 'Gate, garage, back yard, side' }), line('8-channel', 1), line('1 TB', 1), line('Ladder and tools', 2)]),
     ],
   };
 }

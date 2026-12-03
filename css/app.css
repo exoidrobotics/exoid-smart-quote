@@ -179,3 +179,10 @@ h3 { font-size: 15px; }
   .wb-back .lbl, .wb-next .lbl { display: none; } .wb-back, .wb-next { padding: 10px 16px; }
   .wizbar-in { grid-template-columns: auto 1fr auto; }
 }
+
+.tilegroup { display: flex; flex-direction: column; gap: 8px; }
+tr.cat-row td { background: var(--brand-tint); font-weight: 700; color: var(--brand-ink); }
+.rail-no { color: var(--muted); font: 600 12px var(--mono, ui-monospace, monospace); min-width: 26px; }
+
+.span4 { grid-column: span 4; }
+@media (max-width: 640px) { .span4 { grid-column: auto; } }

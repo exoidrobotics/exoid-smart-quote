@@ -1,5 +1,5 @@
 // PDF documents. Everything comes from one calculate() result, so documents cannot disagree.
-import { calculate, fmtPeso, fmtNum, fmtPct } from '../engine.js';
+import { calculate, fmtPeso, fmtNum, fmtPct, boqRows, orderedSystems, isGeneral } from '../engine.js';
 
 const ORANGE = '#F7941D', INK = '#1B1B1F', GREY = '#6B6B73', LINE = '#E3E3E8', TINT = '#FFF4E6', ZEBRA = '#FAFAFB';
 const fmtDate = (iso) => { if (!iso) return ''; const d = new Date(iso + (String(iso).length === 10 ? 'T00:00:00' : '')); return isNaN(d) ? '' : d.toLocaleDateString('en-PH', { year: 'numeric', month: 'long', day: 'numeric' }); };
@@ -46,7 +46,7 @@ function ctxFor(q, s, r) {
   const contractSigner = s.signatories.find((x) => x.id === (s.contract && s.contract.signatoryId)) || signer;
   const validUntil = q.quoteDate ? addDays(q.quoteDate, q.validityDays) : '';
   const conforme = { name: (q.conforme && q.conforme.name) || q.client.name || '', title: (q.conforme && q.conforme.title) || 'Owner' };
-  const scopeList = r.systems.map((x) => `- ${x.name}${x.description ? ': ' + x.description : ''}`).join('\n');
+  const scopeList = orderedSystems(r.systems).filter((x) => !isGeneral(x)).map((x) => `- ${x.name}${x.description ? ': ' + x.description : ''}`).join('\n');
   const paymentList = r.payment.map((p) => `- ${fmtPct(p.pct)} ${p.name} (${fmtPeso(p.amount)})${p.due ? ': ' + p.due : ''}`).join('\n');
   const t = { client: q.client, project: q.project, company: s.company, quote: { number: q.number || 'DRAFT', rev: q.rev || 0 },
     total: fmtPeso(r.total), date: fmtDate(q.quoteDate), validUntil: fmtDate(validUntil), warrantyPeriod: s.texts.warrantyPeriod || '', scopeList, paymentList };
@@ -88,16 +88,21 @@ function signatures(c, left = 'Prepared by', signer = c.signer) {
 const sectionLabel = (t) => ({ text: t.toUpperCase(), bold: true, fontSize: 8, color: ORANGE, characterSpacing: 0.4, margin: [0, 12, 0, 4] });
 
 // ---------- documents ----------
+const catRow = (no, name, cols) => [{ text: no, bold: true, color: '#B5630A', fillColor: TINT }, { text: name.toUpperCase(), bold: true, color: '#B5630A', fillColor: TINT, colSpan: cols - 1, characterSpacing: 0.3 }, ...Array(cols - 2).fill({})];
 function boq(c) {
   const { r } = c;
   const body = [[th('No.'), th('Item / description'), th('Qty', 'right'), th('Unit'), th('Materials', 'right'), th('Labor', 'right'), th('Equipment', 'right'), th('Unit price', 'right'), th('Amount', 'right')]];
-  r.systems.forEach((x, i) => body.push([{ text: String(i + 1), bold: true },
-    { stack: [{ text: x.name, bold: true }, x.description ? { text: x.description, fontSize: 7.5, color: GREY } : null, x.where ? { text: 'Where: ' + x.where, fontSize: 7, color: GREY, italics: true } : null].filter(Boolean) },
-    { text: String(x.qty), alignment: 'right' }, x.unit || '', { text: fmtNum(x.materials), alignment: 'right' }, { text: fmtNum(x.labor), alignment: 'right' },
-    { text: fmtNum(x.equipment), alignment: 'right' }, { text: fmtNum(x.unitPrice), alignment: 'right' }, { text: fmtNum(x.amount), alignment: 'right', bold: true }]));
+  boqRows(r.systems).forEach((e) => {
+    if (e.type === 'cat') return body.push(catRow(e.no, e.name, 9));
+    const x = e.sys;
+    body.push([{ text: e.no, bold: true },
+      { stack: [{ text: x.name, bold: true }, x.description ? { text: x.description, fontSize: 7.5, color: GREY } : null, x.where ? { text: 'Where: ' + x.where, fontSize: 7, color: GREY, italics: true } : null].filter(Boolean) },
+      { text: String(x.qty), alignment: 'right' }, x.unit || '', { text: fmtNum(x.materials), alignment: 'right' }, { text: fmtNum(x.labor), alignment: 'right' },
+      { text: fmtNum(x.equipment), alignment: 'right' }, { text: fmtNum(x.unitPrice), alignment: 'right' }, { text: fmtNum(x.amount), alignment: 'right', bold: true }]);
+  });
   const anySysMarkup = r.systems.some((x) => x.markupPct);
   return [docTitle('Bill of Quantities', 'EXHIBIT A'), infoBlock(c),
-    { table: { headerRows: 1, dontBreakRows: true, widths: [16, '*', 22, 24, 54, 48, 48, 56, 60], body }, layout: tableLayout },
+    { table: { headerRows: 1, dontBreakRows: true, widths: [22, '*', 22, 24, 54, 48, 48, 56, 60], body }, layout: tableLayout },
     totalsBlock(r),
     { text: `Unit price = materials + labor + equipment${anySysMarkup ? ' + system markup' : ''}. Details of each item are in Exhibit B.`, fontSize: 7, color: GREY, margin: [0, 8, 0, 0] },
     c.q.remarks ? [sectionLabel('Remarks'), ...richText(c.q.remarks, { fontSize: 8.5 })] : null,
@@ -105,7 +110,9 @@ function boq(c) {
 }
 function dupa(c) {
   const out = [];
-  c.r.systems.forEach((x, i) => {
+  const items = boqRows(c.r.systems).filter((e) => e.type === 'item');
+  items.forEach((e, i) => {
+    const x = e.sys;
     const sec = (title, kind) => {
       const ls = x.lines.filter((l) => l.kind === kind);
       if (!ls.length) return [];
@@ -119,23 +126,25 @@ function dupa(c) {
       rows.push([{ text: `Subtotal, ${title.toLowerCase()}`, bold: true, colSpan: 5 }, {}, {}, {}, {}, { text: fmtNum(tot), bold: true, alignment: 'right' }]);
       return [sectionLabel(title), { table: { headerRows: 1, dontBreakRows: true, widths: labor ? ['*', 40, 34, 56, 56, 64] : ['*', 120, 30, 34, 56, 64], body: [head, ...rows] }, layout: tableLayout }];
     };
-    const sum = [['A. Materials', x.materials], ['B. Labor', x.labor], ['C. Equipment', x.equipment]].map(([k, v]) => [k, { text: fmtNum(v), alignment: 'right' }]);
+    const first = x.matLabel || 'Materials';
+    const sum = [[`A. ${first}`, x.materials], ['B. Labor', x.labor], ['C. Equipment', x.equipment]].map(([k, v]) => [k, { text: fmtNum(v), alignment: 'right' }]);
     sum.push([{ text: 'Direct cost (A + B + C)', bold: true }, { text: fmtNum(x.direct), alignment: 'right', bold: true }]);
     if (x.markupPct) sum.push([`${x.markup.label || 'Markup'} (${fmtPct(x.markupPct)})`, { text: fmtNum(x.markupAmount), alignment: 'right' }]);
-    sum.push([{ text: `Unit price carried to Exhibit A, item ${i + 1}`, bold: true, color: '#FFFFFF', fillColor: INK }, { text: fmtPeso(x.unitPrice), alignment: 'right', bold: true, color: '#FFFFFF', fillColor: INK, noWrap: true }]);
-    out.push({ stack: [docTitle('Detailed Unit Price Analysis', `EXHIBIT B · ITEM ${i + 1}`), i === 0 ? infoBlock(c) : null,
-      { text: `${i + 1}. ${x.name}${x.description ? ': ' + x.description : ''}`, bold: true, fontSize: 10.5, margin: [0, 0, 0, 2] },
+    sum.push([{ text: `Unit price carried to Exhibit A, item ${e.no}`, bold: true, color: '#FFFFFF', fillColor: INK }, { text: fmtPeso(x.unitPrice), alignment: 'right', bold: true, color: '#FFFFFF', fillColor: INK, noWrap: true }]);
+    out.push({ stack: [docTitle('Detailed Unit Price Analysis', `EXHIBIT B · ITEM ${e.no}`), i === 0 ? infoBlock(c) : null,
+      { text: `${e.no}  ${x.name}${x.description ? ': ' + x.description : ''}`, bold: true, fontSize: 10.5, margin: [0, 0, 0, 2] },
+      e.cat ? { text: e.cat.toUpperCase(), fontSize: 7, color: GREY, characterSpacing: 0.4, margin: [0, 0, 0, 2] } : null,
       { text: `Quantity: ${x.qty} ${x.unit || ''}${x.where ? '   ·   Where: ' + x.where : ''}`, fontSize: 7.5, color: GREY },
-      ...sec('Materials', 'material'), ...sec('Labor', 'labor'), ...sec('Equipment', 'equipment'),
+      ...sec(first, 'material'), ...sec('Labor', 'labor'), ...sec('Equipment', 'equipment'),
       x.lines.length ? null : { text: 'No lines.', color: GREY, margin: [0, 8, 0, 0] },
       { columns: [{ width: '*', text: '' }, { width: 260, table: { widths: ['*', 'auto'], body: sum }, layout: { hLineWidth: () => 0, vLineWidth: () => 0, paddingTop: () => 3, paddingBottom: () => 3, paddingLeft: () => 6, paddingRight: () => 6 } }], margin: [0, 12, 0, 0], unbreakable: true },
-      i === c.r.systems.length - 1 ? signatures(c) : null].filter(Boolean), pageBreak: i > 0 ? 'before' : undefined });
+      i === items.length - 1 ? signatures(c) : null].filter(Boolean), pageBreak: i > 0 ? 'before' : undefined });
   });
   return out;
 }
 function proforma(c) {
   const { r, s } = c;
-  const body = [[th('No.'), th('System'), th('Amount', 'right')], ...r.systems.map((x, i) => [String(i + 1), x.name, { text: fmtNum(x.amount), alignment: 'right' }])];
+  const body = [[th('No.'), th('System'), th('Amount', 'right')], ...boqRows(r.systems).map((e) => (e.type === 'cat' ? catRow(e.no, e.name, 3) : [e.no, e.sys.name, { text: fmtNum(e.sys.amount), alignment: 'right' }]))];
   const pb = [[th('Stage'), th('Share', 'right'), th('Amount', 'right'), th('Due')],
     ...r.payment.map((p) => [{ text: p.name, bold: true }, { text: fmtPct(p.pct), alignment: 'right' }, { text: fmtPeso(p.amount), alignment: 'right', noWrap: true }, p.due || '']),
     [{ text: 'Total', bold: true }, { text: fmtPct(r.paymentPct), alignment: 'right', bold: true }, { text: fmtPeso(r.payment.reduce((a, p) => a + p.amount, 0)), alignment: 'right', bold: true, noWrap: true }, '']];
@@ -161,14 +170,14 @@ function proposal(c, logo) {
     { text: `Prepared for ${q.client.name || '—'}`, color: '#E5E5E5', fontSize: 10.5 },
     { text: `${c.ref} · ${fmtDate(q.quoteDate)} · Valid until ${fmtDate(c.validUntil)}`, color: '#AAAAAA', fontSize: 8.5, margin: [0, 4, 0, 0] },
     { text: '', pageBreak: 'after' }];
-  const included = r.systems.filter((x) => !/^general/i.test(x.key || '') && !/^general requirements$/i.test(x.name));
+  const included = orderedSystems(r.systems).filter((x) => !isGeneral(x));
   const body = [
     h2('1. Overview'), ...richText(fill(s.texts.proposalIntro, t), { fontSize: 9.5, lineHeight: 1.3 }),
     h2('2. What is included'),
     ...included.map((x) => ({ margin: [0, 0, 0, 7], unbreakable: true, columns: [{ width: 8, canvas: [{ type: 'rect', x: 0, y: 2, w: 3, h: 24, color: ORANGE }] },
       { width: '*', stack: [{ text: x.name, bold: true, fontSize: 10 }, ...richText(x.clientDescription || x.description, { fontSize: 8.5, color: '#444444' }), x.where ? { text: 'Where: ' + x.where, fontSize: 8, color: GREY, italics: true } : null].filter(Boolean) }] })),
     h2('3. Investment'),
-    { table: { headerRows: 1, widths: ['*', 110], body: [[th('System'), th('Amount', 'right')], ...r.systems.map((x) => [x.name, { text: fmtPeso(x.amount), alignment: 'right', noWrap: true }])] }, layout: tableLayout },
+    { table: { headerRows: 1, widths: ['*', 110], body: [[th('System'), th('Amount', 'right')], ...boqRows(r.systems).map((e) => (e.type === 'cat' ? [{ text: e.name.toUpperCase(), bold: true, color: '#B5630A', fillColor: TINT, colSpan: 2 }, {}] : [e.sys.name, { text: fmtPeso(e.sys.amount), alignment: 'right', noWrap: true }]))] }, layout: tableLayout },
     totalsBlock(r),
     { text: 'Itemized prices are in the attached Bill of Quantities (Exhibit A) and Detailed Unit Price Analysis (Exhibit B).', fontSize: 7.5, color: GREY, margin: [0, 6, 0, 0] },
     h2('4. Payment terms'), ...richText(t.paymentList, { fontSize: 9.5 }),

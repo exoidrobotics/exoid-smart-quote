@@ -96,6 +96,28 @@ export function warnings(quote, r) {
   return w;
 }
 
+// ---------- grouping and numbering (BOQ / DUPA) ----------
+// A system with a category is printed under that category: "1.0 General requirements", then 1.1, 1.2 ...
+// A system without one is its own numbered row. Groups follow the order of first appearance.
+export const isGeneral = (s) => /^general/i.test((s.category || '').trim()) || /^general/i.test(s.key || '');
+export function boqRows(systems) {
+  const groups = [];
+  for (const s of systems) {
+    const c = (s.category || '').trim();
+    const g = c ? groups.find((x) => x.name.toLowerCase() === c.toLowerCase()) : null;
+    if (g) g.items.push(s); else groups.push({ name: c, items: [s] });
+  }
+  const rows = [];
+  groups.forEach((g, i) => {
+    const n = i + 1;
+    if (!g.name) { rows.push({ type: 'item', no: String(n), sys: g.items[0], cat: '' }); return; }
+    rows.push({ type: 'cat', no: `${n}.0`, name: g.name });
+    g.items.forEach((x, k) => rows.push({ type: 'item', no: `${n}.${k + 1}`, sys: x, cat: g.name }));
+  });
+  return rows;
+}
+export const orderedSystems = (systems) => boqRows(systems).filter((r) => r.type === 'item').map((r) => r.sys);
+
 // ---------- formatting ----------
 const nf = new Intl.NumberFormat('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const fmtNum = (cents) => (cents < 0 ? '−' : '') + nf.format(Math.abs(cents) / 100);

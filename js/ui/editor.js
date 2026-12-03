@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { app, page, handleError, silentHash } from '../main.js';
-import { calculate, calcSystem, fmtPeso, fmtNum, fmtPct, KINDS } from '../engine.js';
+import { calculate, calcSystem, fmtPeso, fmtNum, fmtPct, KINDS, boqRows, orderedSystems } from '../engine.js';
 import { h, mount, field, select, toast, modal, confirmBox, uid, clone, fmtDate, addDays, download } from './dom.js';
 
 const KIND_LABEL = { material: 'Materials', labor: 'Labor', equipment: 'Equipment' };
@@ -21,7 +21,7 @@ export function blankQuote() {
   };
 }
 export function newSystem(t, enabled = true) {
-  return { id: uid('sys'), key: t.key || '', name: t.name, description: t.description || '', clientDescription: t.clientDescription || '', unit: t.unit || 'lot', qty: 1, enabled, where: '', markup: { label: 'CP, OCM', pct: 0 }, lines: [] };
+  return { id: uid('sys'), key: t.key || '', name: t.name, description: t.description || '', clientDescription: t.clientDescription || '', category: t.category || '', matLabel: t.matLabel || '', unit: t.unit || 'lot', qty: 1, enabled, where: '', markup: { label: 'CP, OCM', pct: 0 }, lines: [] };
 }
 const lineFromCatalog = (it, qty = 1) => ({ id: uid('ln'), kind: it.kind, name: it.name, brand: it.brand || '', unit: it.unit, unitCost: it.unitCost, qty, people: 1, location: '', catalogId: it.id });
 
@@ -39,7 +39,7 @@ export async function renderEditor(id) {
 
 function normalize(q) {
   q.systems = q.systems || []; q.markups = q.markups || []; q.payment = q.payment || [];
-  for (const s of q.systems) { s.markup = s.markup || { label: 'CP, OCM', pct: 0 }; s.lines = s.lines || []; if (s.qty === undefined) s.qty = 1; }
+  for (const s of q.systems) { s.markup = s.markup || { label: 'CP, OCM', pct: 0 }; s.lines = s.lines || []; if (s.qty === undefined) s.qty = 1; s.category = s.category || ''; s.matLabel = s.matLabel || ''; }
   for (const m of q.markups) m.id = m.id || uid('mk');
   for (const p of q.payment) p.id = p.id || uid('pay');
   q.discount = q.discount || { mode: 'none', value: '', base: 'subtotal', label: 'Discount' };
@@ -57,7 +57,8 @@ function editor(q) {
   const visited = new Set([step]);
   const ro = () => q.status && q.status !== 'draft';
   const dirty = () => (q.id ? JSON.stringify(q) !== orig : !!(q.client.name || q.project.name || q.systems.some((x) => x.enabled)));
-  const enabled = () => q.systems.filter((x) => x.enabled);
+  const enabled = () => orderedSystems(q.systems.filter((x) => x.enabled));
+  const kindLabel = (s, k) => (k === 'material' && s.matLabel ? s.matLabel : KIND_LABEL[k]);
   const curSys = () => enabled().find((x) => x.id === sysId) || enabled()[0];
   let refs = {};                         // live-updating nodes of the page on screen
   app.guard = async () => !dirty() || confirmBox('Unsaved changes', 'You have unsaved changes. Leave without saving?', 'Leave', true);
@@ -185,23 +186,30 @@ function editor(q) {
   function scope() {
     const types = app.settings.systemTypes, on = enabled();
     const removable = (x, i) => !x.key || q.systems.findIndex((y) => y.key === x.key) !== i;
-    const tiles = q.systems.map((x, i) => h('label', { class: 'tile' + (x.enabled ? ' on' : '') },
+    const tileOf = (x, i) => h('label', { class: 'tile' + (x.enabled ? ' on' : '') },
       h('input', { type: 'checkbox', class: 'sr', checked: x.enabled, disabled: ro(), onchange: (e) => { x.enabled = e.target.checked; markDirty(); drawBody(); } }),
       h('span', { class: 'tick' }, x.enabled ? '✓' : ''),
       h('span', { class: 'tile-t' }, h('strong', null, x.name), h('span', { class: 'small muted' }, x.description || ' ')),
-      !ro() && removable(x, i) ? h('button', { class: 'icon-btn tile-x', title: 'Remove this system', 'aria-label': 'Remove ' + x.name, onclick: async (e) => { e.preventDefault(); if (await confirmBox('Remove system', `Remove "${x.name}" and its ${x.lines.length} lines from this quote?`, 'Remove', true)) { q.systems = q.systems.filter((y) => y !== x); markDirty(); drawBody(); } } }, '✕') : null));
+      !ro() && removable(x, i) ? h('button', { class: 'icon-btn tile-x', title: 'Remove this system', 'aria-label': 'Remove ' + x.name, onclick: async (e) => { e.preventDefault(); if (await confirmBox('Remove system', `Remove "${x.name}" and its ${x.lines.length} lines from this quote?`, 'Remove', true)) { q.systems = q.systems.filter((y) => y !== x); markDirty(); drawBody(); } } }, '✕') : null);
+    // group the tiles by category (first appearance); loose systems share one grid
+    const groups = [];
+    q.systems.forEach((x, i) => { const c = (x.category || '').trim(); const g = c ? groups.find((y) => y.name.toLowerCase() === c.toLowerCase()) : (groups.length && !groups[groups.length - 1].name ? groups[groups.length - 1] : null); if (g) g.items.push([x, i]); else groups.push({ name: c, items: [[x, i]] }); });
+    const anyNamed = groups.some((g) => g.name);
+    const tiles = groups.map((g) => h('div', { class: 'tilegroup' }, !g.name && anyNamed ? h('h3', null, 'Systems') : null, g.name ? h('div', { class: 'row between' }, h('h3', null, g.name), ro() ? null : h('button', { class: 'btn-sm btn-ghost', onclick: () => { const all = g.items.every(([x]) => x.enabled); g.items.forEach(([x]) => { x.enabled = !all; }); markDirty(); drawBody(); } }, g.items.every(([x]) => x.enabled) ? 'Untick group' : 'Tick group')) : null,
+      h('div', { class: 'tiles' }, g.items.map(([x, i]) => tileOf(x, i)))));
     const add = ro() ? null : select([['', '+ Add another system…'], ...types.map((t) => [t.key, t.name]), ['__custom', 'Custom system…']], '', (v) => {
       if (!v) return; const t = v === '__custom' ? { name: 'New system', unit: 'lot' } : types.find((x) => x.key === v);
       const ns = newSystem(t, true); if (v !== '__custom') ns.name = t.name + (q.systems.some((x) => x.key === v) ? ' (2)' : '');
       q.systems.push(ns); markDirty(); drawBody(); }, { style: { maxWidth: '320px' } });
-    const rows = on.map((x, i) => { const amt = h('td', { class: 'num' }); refs['boq' + x.id] = amt;
-      return h('tr', null, h('td', { class: 'c-no' }, String(i + 1)), h('td', { class: 'c-name' }, bind(x, 'name')), h('td', { class: 'c-desc hide-sm' }, bind(x, 'description')),
+    const rows = boqRows(on).map((e) => { if (e.type === 'cat') return h('tr', { class: 'cat-row' }, h('td', { class: 'c-no' }, e.no), h('td', { colspan: 6 }, e.name));
+      const x = e.sys, amt = h('td', { class: 'num' }); refs['boq' + x.id] = amt;
+      return h('tr', null, h('td', { class: 'c-no' }, e.no), h('td', { class: 'c-name' }, bind(x, 'name')), h('td', { class: 'c-desc hide-sm' }, bind(x, 'description')),
         h('td', { class: 'c-loc' }, bind(x, 'where', { placeholder: 'Rooms / areas' })), h('td', { class: 'c-qty' }, numIn(x, 'qty', { min: 0 })), h('td', { class: 'c-unit' }, bind(x, 'unit')), amt); });
     return h('div', { class: 'stack' }, pageHead(2, 'What is included?', 'Tick every system for this project. These become the rows of the Bill of Quantities (Exhibit A).'),
       h('div', { class: 'row between' }, h('div', { class: 'small' }, h('strong', null, `${on.length} of ${q.systems.length}`), ' systems ticked'),
         ro() ? null : h('div', { class: 'row' }, h('button', { class: 'btn-sm', onclick: () => { q.systems.forEach((x) => { x.enabled = true; }); markDirty(); drawBody(); } }, 'Tick all'),
           h('button', { class: 'btn-sm', onclick: () => { q.systems.forEach((x) => { x.enabled = false; }); markDirty(); drawBody(); } }, 'Clear'))),
-      h('div', { class: 'tiles' }, tiles), add,
+      h('div', { class: 'stack' }, tiles), add,
       on.length ? h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('div', null, h('h3', null, 'Bill of Quantities rows'), h('div', { class: 'small muted' }, 'Edit the printed names, add where devices go, and set the quantity of each row. Amounts fill in on the next page.'))),
         h('div', { class: 'table-wrap' }, h('table', { class: 'lines' }, h('thead', null, h('tr', null, h('th', null, 'No.'), h('th', null, 'System (printed)'), h('th', { class: 'hide-sm' }, 'Short description'), h('th', null, 'Where'), h('th', { class: 'num' }, 'Qty'), h('th', null, 'Unit'), h('th', { class: 'num' }, 'Amount'))), h('tbody', null, rows)))) : null,
       h('div', { class: 'card card-pad stack' }, h('h3', null, 'Remarks (optional)'), field('Printed under the Bill of Quantities', bind(q, 'remarks', { multiline: true, rows: 3, placeholder: 'e.g. Automatic lighting when presence is detected in: stairs, all T&B…' }))));
@@ -213,9 +221,10 @@ function editor(q) {
     if (!es.length) return h('div', { class: 'stack' }, pageHead(3, 'Quantities', 'Set the items and quantities of each system (Exhibit B).'),
       h('div', { class: 'card empty' }, 'No systems are ticked yet. ', h('button', { onclick: () => goto(1) }, '← Go to Scope')));
     const cur = curSys(); sysId = cur.id;
+    const noOf = new Map(boqRows(es).filter((e) => e.type === 'item').map((e) => [e.sys, e.no]));
     const rail = h('div', { class: 'rail' }, es.map((x) => { const sub = h('span', { class: 'small muted' }); refs['rail' + x.id] = sub;
       return h('button', { class: 'rail-i' + (x === cur ? ' active' : ''), onclick: () => { sysId = x.id; drawBody(); } },
-        h('span', { class: 'rail-t' }, x.name, !x.lines.length ? h('span', { class: 'rail-w', title: 'No items yet' }, '!') : null), sub); }));
+        h('span', { class: 'rail-t' }, h('span', { class: 'rail-no' }, noOf.get(x)), x.name, !x.lines.length ? h('span', { class: 'rail-w', title: 'No items yet' }, '!') : null), sub); }));
     return h('div', { class: 'stack' }, pageHead(3, 'How many of each item?', 'One system at a time: choose a package or items from the catalog, then set the quantities.'),
       h('div', { class: 'qtywrap' }, rail, h('div', { class: 'qtypanel stack' }, sysPanel(cur))));
   }
@@ -228,13 +237,14 @@ function editor(q) {
       h('button', { onclick: () => pickCatalog(s, '') }, '+ From catalog'),
       select([['', '+ Custom line…'], ['material', 'Material'], ['labor', 'Labor'], ['equipment', 'Equipment']], '', (v) => { if (v) addCustom(v); }, { style: { width: '160px' } }));
     return [
-      h('div', { class: 'card card-pad stack' }, h('div', { class: 'row between' }, h('div', null, h('h3', null, s.name), h('div', { class: 'small muted' }, `BOQ quantity: ${s.qty} ${s.unit || ''}${s.where ? ' · ' + s.where : ''}`)), tools),
+      h('div', { class: 'card card-pad stack' }, h('div', { class: 'row between' }, h('div', null, h('h3', null, s.name), h('div', { class: 'small muted' }, `${s.category ? s.category + ' · ' : ''}BOQ quantity: ${s.qty} ${s.unit || ''}${s.where ? ' · ' + s.where : ''}`)), tools),
         s.lines.length ? KINDS.map((k) => linesTable(s, k)) : h('div', { class: 'empty', style: { padding: '24px 8px' } }, h('strong', null, 'No items yet.'), h('div', { class: 'small' }, pk.length ? 'Apply a package above for a ready-made list, or add items from the catalog.' : 'Add items from the catalog, or type a custom line.')),
         warnBox((x) => x.text.includes('"' + s.name + '"'))),
       s.lines.length ? h('div', { class: 'card card-pad' }, dir) : null,
       h('details', { class: 'card card-pad', open: !!Number(s.markup && s.markup.pct) },
-        h('summary', { class: 'small', style: { cursor: 'pointer', fontWeight: 600 } }, 'Advanced: markup inside this system, client description'),
+        h('summary', { class: 'small', style: { cursor: 'pointer', fontWeight: 600 } }, 'Advanced: section title, group, markup inside this system, client description'),
         h('div', { class: 'grid g3', style: { marginTop: '10px' } },
+          field('First section title (Exhibit B)', bind(s, 'matLabel', { placeholder: 'Materials' }), 'e.g. Transportation, Supervision, Lodging'), field('Group in the BOQ', bind(s, 'category', { placeholder: '(none)' }), 'e.g. General requirements'), h('span'),
           field('Markup label', bind(s.markup, 'label')), field('Markup %', numIn(s.markup, 'pct', { min: 0 }), 'Usually 0: markup is set on the Pricing page'),
           h('div', { class: 'span3' }, field('Client-friendly description (Proposal)', bind(s, 'clientDescription', { multiline: true, rows: 3 }))))),
     ];
@@ -258,17 +268,17 @@ function editor(q) {
         h('td', { class: 'c-cost' }, numIn(l, 'unitCost', { min: 0 })), amt,
         h('td', { class: 'c-x' }, ro() ? null : h('button', { class: 'icon-btn', title: 'Remove line', 'aria-label': 'Remove line', onclick: () => { s.lines = s.lines.filter((x) => x !== l); markDirty(); drawBody(); } }, '✕')));
     });
-    return h('div', null, h('div', { class: 'sec-title' }, h('span', null, KIND_LABEL[kind])),
+    return h('div', null, h('div', { class: 'sec-title' }, h('span', null, kindLabel(s, kind))),
       h('div', { class: 'table-wrap' }, h('table', { class: 'lines' },
         h('thead', null, h('tr', null, h('th', null, 'Description'), labor ? h('th', { class: 'num' }, 'People') : h('th', { class: 'hide-sm' }, 'Location / notes'), h('th', { class: 'num' }, 'Qty'), h('th', null, 'Unit'), h('th', { class: 'num' }, labor ? 'Rate' : 'Unit cost'), h('th', { class: 'num' }, 'Amount'), h('th'))),
-        h('tbody', null, rows), h('tfoot', null, h('tr', null, h('td', { colspan: 5 }, `Subtotal, ${KIND_ONE[kind]}`), h('td', { class: 'num' }, sub), h('td'))))));
+        h('tbody', null, rows), h('tfoot', null, h('tr', null, h('td', { colspan: 5 }, `Subtotal, ${kindLabel(s, kind).toLowerCase()}`), h('td', { class: 'num' }, sub), h('td'))))));
   }
   function pickCatalog(s, kind) {
     let term = '', allSys = false, k = kind;
     const list = h('div', { class: 'pick-list' });
     const draw = () => {
       const t = term.toLowerCase();
-      const items = app.catalog.filter((c) => c.active !== false && (!k || c.kind === k) && (allSys || !s.key || c.system === s.key || c.system === 'general')
+      const items = app.catalog.filter((c) => c.active !== false && (!k || c.kind === k) && (allSys || !s.key || c.system === s.key)
         && (!t || [c.name, c.brand, c.model].join(' ').toLowerCase().includes(t)))
         .sort((a, b) => (a.system === s.key ? 0 : 1) - (b.system === s.key ? 0 : 1) || a.name.localeCompare(b.name)).slice(0, 200);
       mount(list, items.length ? items.map((c) => {
@@ -358,8 +368,8 @@ function editor(q) {
   function review() {
     const r = calculate(q), errs = r.warnings.filter((w) => w.level === 'error');
     const chosen = () => DOCS.map(([k]) => k).filter((k) => q.docs[k]);
-    const rows = r.systems.map((x, i) => h('tr', null, h('td', { class: 'c-no' }, String(i + 1)), h('td', null, h('div', null, x.name), x.where ? h('div', { class: 'small muted' }, x.where) : null),
-      h('td', { class: 'num' }, `${x.qty} ${x.unit || ''}`), h('td', { class: 'num' }, x.lines.length), (() => { const t = h('td', { class: 'num' }); refs['boq' + x.id] = t; return t; })()));
+    const rows = boqRows(r.systems).map((e) => e.type === 'cat' ? h('tr', { class: 'cat-row' }, h('td', { class: 'c-no' }, e.no), h('td', { colspan: 4 }, e.name)) : ((x) => h('tr', null, h('td', { class: 'c-no' }, e.no), h('td', null, h('div', null, x.name), x.where ? h('div', { class: 'small muted' }, x.where) : null),
+      h('td', { class: 'num' }, `${x.qty} ${x.unit || ''}`), h('td', { class: 'num' }, x.lines.length), (() => { const t = h('td', { class: 'num' }); refs['boq' + x.id] = t; return t; })()))(e.sys));
     return h('div', { class: 'stack' }, pageHead(6, 'Review and send', 'Check the numbers, then download the documents. Everything below comes from the same calculation.'),
       warnBox(),
       h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, 'Summary'), h('div', { class: 'row' }, h('button', { class: 'btn-sm', onclick: () => goto(1) }, 'Edit scope'), h('button', { class: 'btn-sm', onclick: () => goto(2) }, 'Edit quantities'))),
