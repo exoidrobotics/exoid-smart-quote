@@ -9,19 +9,19 @@ const sysOptions = () => [['', '— Any system —'], ...app.settings.systemType
 
 // ---------- catalog ----------
 export function renderCatalog() {
-  let term = '', sys = '', kind = '', showRetired = false;
+  let term = '', sys = '', kind = '', dev = '', showRetired = false;
   const tbody = h('tbody'), count = h('span', { class: 'muted small' });
   const draw = () => {
     const t = term.toLowerCase();
-    const rows = app.catalog.filter((c) => (showRetired || c.active !== false) && (!sys || c.system === sys) && (!kind || c.kind === kind)
+    const rows = app.catalog.filter((c) => (showRetired || c.active !== false) && (!sys || c.system === sys) && (!kind || c.kind === kind) && (!dev || (dev === 'yes') === !!c.device)
       && (!t || [c.name, c.brand, c.model, c.notes].join(' ').toLowerCase().includes(t)))
       .sort((a, b) => sysName(a.system).localeCompare(sysName(b.system)) || a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
     count.textContent = `${rows.length} of ${app.catalog.length} items`;
     mount(tbody, rows.slice(0, 500).map((c) => h('tr', { class: 'clickable', onclick: () => editItem(c) },
       h('td', null, h('div', null, c.name, c.active === false ? h('span', { class: 'chip deleted' }, ' retired') : null), h('div', { class: 'small muted' }, [c.brand, c.model].filter(Boolean).join(' · '))),
-      h('td', { class: 'hide-sm' }, sysName(c.system)), h('td', null, KL[c.kind]), h('td', null, c.unit), h('td', { class: 'num' }, fmtPeso(Math.round((Number(c.unitCost) || 0) * 100))),
+      h('td', { class: 'hide-sm' }, sysName(c.system)), h('td', null, KL[c.kind]), h('td', { class: 'c-dev', onclick: (e) => e.stopPropagation(), title: 'Counts as a device / outlet' }, c.kind === 'material' ? h('input', { type: 'checkbox', checked: !!c.device, 'aria-label': 'Device: ' + c.name, onchange: async (e) => { c.device = e.target.checked; try { app.catalog = await api.saveCatalog([c]); toast(c.device ? 'Tagged as device' : 'Not a device'); } catch (er) { c.device = !c.device; e.target.checked = c.device; handleError(er); } } }) : null), h('td', null, c.unit), h('td', { class: 'num' }, fmtPeso(Math.round((Number(c.unitCost) || 0) * 100))),
       h('td', { class: 'hide-sm small muted' }, c.updatedAt ? new Date(c.updatedAt).toLocaleDateString('en-PH') : ''))));
-    if (!rows.length) mount(tbody, h('tr', null, h('td', { colspan: 6, class: 'empty' }, 'No items match.')));
+    if (!rows.length) mount(tbody, h('tr', null, h('td', { colspan: 7, class: 'empty' }, 'No items match.')));
   };
   page('catalog',
     h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Catalog'), h('div', { class: 'small muted' }, 'Unit costs before markup, VAT exclusive. Changing a price here never changes quotes already saved.')),
@@ -30,8 +30,9 @@ export function renderCatalog() {
       h('input', { type: 'search', placeholder: 'Search name, brand, model', style: { flex: 2, minWidth: '200px' }, oninput: (e) => { term = e.target.value; draw(); } }),
       select(sysOptions(), sys, (v) => { sys = v; draw(); }, { style: { flex: 1, minWidth: '160px' } }),
       select([['', 'All kinds'], ...KINDS.map((k) => [k, KL[k]])], kind, (v) => { kind = v; draw(); }, { style: { width: '140px' } }),
+      select([['', 'Device or not'], ['yes', 'Devices only'], ['no', 'Not devices']], dev, (v) => { dev = v; draw(); }, { style: { width: '150px' } }),
       h('label', { class: 'row small' }, h('input', { type: 'checkbox', onchange: (e) => { showRetired = e.target.checked; draw(); } }), 'Show retired'), count),
-    h('div', { class: 'card table-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', { class: 'hide-sm' }, 'System'), h('th', null, 'Kind'), h('th', null, 'Unit'), h('th', { class: 'num' }, 'Unit cost'), h('th', { class: 'hide-sm' }, 'Updated'))), tbody)));
+    h('div', { class: 'card table-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', { class: 'hide-sm' }, 'System'), h('th', null, 'Kind'), h('th', { title: 'Tick the products that count as a device or outlet. Labor per outlet/device uses their total.' }, 'Device'), h('th', null, 'Unit'), h('th', { class: 'num' }, 'Unit cost'), h('th', { class: 'hide-sm' }, 'Updated'))), tbody)));
   draw();
 
   function editItem(orig) {
@@ -42,6 +43,7 @@ export function renderCatalog() {
       field('Kind', select(KINDS.map((k) => [k, KL[k]]), it.kind, (v) => { it.kind = v; })), field('Brand', inp('brand')), field('Model', inp('model')),
       field('Unit', inp('unit', { list: 'units' }), 'pc, m, lot, day, man-day…'), field('Unit cost (₱, before markup)', inp('unitCost', { type: 'number', step: 'any', min: 0 })),
       h('div', { class: 'span2' }, field('Notes (internal)', inp('notes'))),
+      h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: !!it.device, onchange: (e) => { it.device = e.target.checked; } }), 'Counts as a device or outlet (materials only). Labor per man-outlet / man-device uses the total of these.'),
       h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: it.active !== false, onchange: (e) => { it.active = e.target.checked; } }), 'Active (uncheck to retire)'),
       h('datalist', { id: 'units' }, ['pc', 'unit', 'set', 'lot', 'm', 'roll', 'box', 'day', 'man-day', 'man-outlet', 'man-device', 'km'].map((u) => h('option', { value: u })))),
       actions: [{ label: 'Cancel', onClick: (c) => c() }, { label: 'Save', class: 'btn-primary', onClick: async (c) => {

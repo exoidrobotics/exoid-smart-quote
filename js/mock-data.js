@@ -3,7 +3,7 @@
 
 // [key, name, unit, short description, category (groups items in the BOQ), first DUPA section title]
 const SYS = [
-  ['mobilization', 'Mobilization/Demobilization', 'lot', 'Logistics, manpower transfer, staging', 'General requirements', 'Transportation'],
+  ['mobilization', 'Mobilization/Demobilization', 'lot', 'Logistics, manpower transfer, staging', 'General requirements', 'Transportation', true],
   ['temporary-facilities', 'Temporary facilities', 'lot', 'On-site lodging and storage', 'General requirements', 'Lodging'],
   ['project-management', 'Project management', 'lot', 'Supervision and quality checks', 'General requirements', 'Supervision'],
   ['property-assessment', 'Property assessment', 'lot', 'Site inspection and electrical load audit', 'General requirements', ''],
@@ -68,13 +68,15 @@ export function demoData() {
     item('lighting', 'equipment', 'Miscellaneous tools (demo)', 'day', 600),
     item('cctv', 'equipment', 'Ladder and tools (demo)', 'day', 600),
   ];
+  // tag the products that count as a device (demo guess; tag your own in the Catalog)
+  catalog.forEach((c) => { if (c.kind === 'material' && /switch|controller|lock|camera|sensor|speaker|tablet|access point|motor/i.test(c.name)) c.device = true; });
   const byName = (s) => catalog.find((c) => c.name.startsWith(s)).id;
   const packages = [
     { id: 'pkg_demo_1', name: 'Smart lighting, 3-bedroom house (demo)', system: 'lighting', lines: [
       { catalogId: byName('Smart switch, 1-gang'), qty: 8 }, { catalogId: byName('Smart switch, 2-gang'), qty: 4 },
       { catalogId: byName('Smart switch, 3-gang'), qty: 2 }, { catalogId: byName('Skilled electrician'), qty: 14 },
       { catalogId: byName('Miscellaneous tools'), qty: 3 }] },
-    { id: 'pkg_demo_3', name: 'Mobilization, 40 km site (demo)', system: 'mobilization', lines: [{ catalogId: byName('Fuel consumption'), qty: 40 }, { catalogId: byName('Transport vehicle'), qty: 7 }] },
+    { id: 'pkg_demo_3', name: 'Mobilization, 40 km site (demo)', system: 'mobilization', lines: [{ catalogId: byName('Fuel consumption'), qty: 40, days: 7 }, { catalogId: byName('Transport vehicle'), qty: 7 }] },
     { id: 'pkg_demo_2', name: '4-camera CCTV (demo)', system: 'cctv', lines: [
       { catalogId: byName('4MP PoE'), qty: 4 }, { catalogId: byName('8-channel'), qty: 1 }, { catalogId: byName('1 TB'), qty: 1 },
       { catalogId: byName('Ladder and tools'), qty: 2 }] },
@@ -84,7 +86,7 @@ export function demoData() {
     signatories: [{ id: 'sig_demo_1', name: 'Engr. Demo Preparer', position: 'Project Engineer' }, { id: 'sig_demo_2', name: 'Demo Director', position: 'Managing Director' }],
     bank: { bank: 'Demo Bank', accountName: 'Demo Account Name', accountNumber: '0000-0000-0000', notes: '' },
     defaults: { validityDays: 30, quotePrefix: 'EXR', nextNumber: 1, projectTypes: ['Smart home', 'Custom smart home', 'Commercial', 'Government'] },
-    systemTypes: SYS.map(([key, name, unit, description, category, matLabel]) => ({ key, name, unit, description, category, matLabel, clientDescription: `${description}. (Demo client-friendly description: write yours in Settings.)` })),
+    systemTypes: SYS.map(([key, name, unit, description, category, matLabel, useDays]) => ({ key, name, unit, description, category, matLabel, useDays: !!useDays, clientDescription: `${description}. (Demo client-friendly description: write yours in Settings.)` })),
     markupPresets: [
       { id: 'mp_demo_1', name: 'Demo: OCM 8% + CP 12%', markups: [{ code: 'OCM', label: 'OCM (Overhead, Miscellaneous & Contingencies)', pct: 8 }, { code: 'CP', label: "CP (Contractor's Profit)", pct: 12 }] },
       { id: 'mp_demo_2', name: 'Demo: CP 15% only', markups: [{ code: 'CP', label: "CP (Contractor's Profit)", pct: 15 }] },
@@ -114,15 +116,15 @@ export function demoData() {
 
 export function demoQuote(settings, catalog) {
   const c = (s) => catalog.find((x) => x.name.startsWith(s));
-  const line = (s, qty, extra = {}) => { const it = c(s); return { id: 'ln_' + Math.random().toString(36).slice(2, 9), kind: it.kind, name: it.name, unit: it.unit, unitCost: it.unitCost, qty, location: '', catalogId: it.id, people: 1, ...extra }; };
+  const line = (s, qty, extra = {}) => { const it = c(s); return { id: 'ln_' + Math.random().toString(36).slice(2, 9), kind: it.kind, name: it.name, unit: it.unit, unitCost: it.unitCost, qty, location: '', catalogId: it.id, people: 1, days: 1, device: it.kind === 'material' && !!it.device, ...extra }; };
   const st = (k) => settings.systemTypes.find((s) => s.key === k);
-  const sys = (k, lines, extra = {}) => ({ id: 'sys_' + k, key: k, name: st(k).name, description: st(k).description, clientDescription: st(k).clientDescription, category: st(k).category || '', matLabel: st(k).matLabel || '', unit: 'lot', qty: 1, enabled: true, where: '', lines, ...extra });
+  const sys = (k, lines, extra = {}) => ({ id: 'sys_' + k, key: k, name: st(k).name, description: st(k).description, clientDescription: st(k).clientDescription, category: st(k).category || '', matLabel: st(k).matLabel || '', useDays: !!st(k).useDays, unit: 'lot', qty: 1, enabled: true, where: '', lines, ...extra });
   return {
     client: { name: 'Juan and Maria Dela Paz (demo)', address: '123 Example Street, Sample Village, Example City', phone: '', email: '' },
     project: { name: 'Sample Residence Smart Home (demo)', address: '123 Example Street, Sample Village, Example City', type: 'Smart home' },
     gc: { name: '', rep: '', phone: '', email: '' },
     systems: [
-      sys('mobilization', [line('Fuel consumption', 40), line('Transport vehicle', 7)]),
+      sys('mobilization', [line('Fuel consumption', 40, { days: 7 }), line('Transport vehicle', 7)]),
       sys('project-management', [line('Project supervisor', 7)]),
       sys('lighting', [line('Smart switch, 1-gang', 8, { location: 'Bedrooms, hallway' }), line('Smart switch, 2-gang', 4, { location: 'Living, dining' }), line('Skilled electrician', 12), line('Miscellaneous tools', 3)], { where: 'Living, dining, kitchen, 3 bedrooms, hallway' }),
       sys('cctv', [line('4MP PoE', 4, { location: 'Gate, garage, back yard, side' }), line('8-channel', 1), line('1 TB', 1), line('Ladder and tools', 2)]),

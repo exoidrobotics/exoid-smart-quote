@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { app, page, handleError, silentHash } from '../main.js';
-import { calculate, calcSystem, fmtPeso, fmtNum, fmtPct, KINDS, boqRows, orderedSystems } from '../engine.js';
+import { calculate, calcSystem, fmtPeso, fmtNum, fmtPct, KINDS, boqRows, orderedSystems, isDeviceUnit } from '../engine.js';
 import { h, mount, field, select, toast, modal, confirmBox, uid, clone, fmtDate, addDays, download } from './dom.js';
 
 const KIND_LABEL = { material: 'Materials', labor: 'Labor', equipment: 'Equipment' };
@@ -21,9 +21,9 @@ export function blankQuote() {
   };
 }
 export function newSystem(t, enabled = true) {
-  return { id: uid('sys'), key: t.key || '', name: t.name, description: t.description || '', clientDescription: t.clientDescription || '', category: t.category || '', matLabel: t.matLabel || '', unit: t.unit || 'lot', qty: 1, enabled, where: '', markup: { label: 'CP, OCM', pct: 0 }, lines: [] };
+  return { id: uid('sys'), key: t.key || '', name: t.name, description: t.description || '', clientDescription: t.clientDescription || '', category: t.category || '', matLabel: t.matLabel || '', useDays: !!t.useDays, unit: t.unit || 'lot', qty: 1, enabled, where: '', markup: { label: 'CP, OCM', pct: 0 }, lines: [] };
 }
-const lineFromCatalog = (it, qty = 1) => ({ id: uid('ln'), kind: it.kind, name: it.name, brand: it.brand || '', unit: it.unit, unitCost: it.unitCost, qty, people: 1, location: '', catalogId: it.id });
+const lineFromCatalog = (it, qty = 1, days = 1) => ({ id: uid('ln'), kind: it.kind, name: it.name, brand: it.brand || '', unit: it.unit, unitCost: it.unitCost, qty, people: 1, days, device: it.kind === 'material' && !!it.device, location: '', catalogId: it.id });
 
 export async function renderEditor(id) {
   page('quotes', h('div', { class: 'empty' }, 'Loading…'));
@@ -39,7 +39,7 @@ export async function renderEditor(id) {
 
 function normalize(q) {
   q.systems = q.systems || []; q.markups = q.markups || []; q.payment = q.payment || [];
-  for (const s of q.systems) { s.markup = s.markup || { label: 'CP, OCM', pct: 0 }; s.lines = s.lines || []; if (s.qty === undefined) s.qty = 1; s.category = s.category || ''; s.matLabel = s.matLabel || ''; }
+  for (const s of q.systems) { s.markup = s.markup || { label: 'CP, OCM', pct: 0 }; s.lines = s.lines || []; if (s.qty === undefined) s.qty = 1; s.category = s.category || ''; s.matLabel = s.matLabel || ''; s.useDays = !!s.useDays; }
   for (const m of q.markups) m.id = m.id || uid('mk');
   for (const p of q.payment) p.id = p.id || uid('pay');
   q.discount = q.discount || { mode: 'none', value: '', base: 'subtotal', label: 'Discount' };
@@ -133,7 +133,11 @@ function editor(q) {
     for (const s of r.allSystems) {
       if (refs['rail' + s.id]) refs['rail' + s.id].textContent = `${s.lines.length} item${s.lines.length === 1 ? '' : 's'} · ${fmtPeso(s.amount)}`;
       for (const k of KINDS) if (refs['sec' + s.id + k]) refs['sec' + s.id + k].textContent = fmtNum(s[k === 'material' ? 'materials' : k]);
-      for (const l of s.lines) if (refs['ln' + l.id]) refs['ln' + l.id].textContent = fmtNum(l.amount);
+      for (const l of s.lines) {
+        if (refs['ln' + l.id]) refs['ln' + l.id].textContent = fmtNum(l.amount);
+        if (refs['qa' + l.id]) { const a = refs['qa' + l.id], inp = refs['qi' + l.id]; a.hidden = !l.qtyAuto; inp.hidden = !!l.qtyAuto; a.textContent = `${l.qty} auto`; a.dataset.v = l.qty; }
+      }
+      if (refs['devnote' + s.id]) refs['devnote' + s.id].textContent = s.devices > 0 ? `Labor per outlet/device = ${s.devices} tagged device${s.devices === 1 ? '' : 's'}. Click the number to type your own; double-click a typed one to go back to automatic.` : 'Per outlet/device labor uses a typed quantity until you tick Device on some materials.';
       if (refs['dir' + s.id]) mount(refs['dir' + s.id], sysTotals(s));
       if (refs['boq' + s.id]) refs['boq' + s.id].textContent = fmtPeso(s.amount);
     }
@@ -231,20 +235,22 @@ function editor(q) {
   function sysPanel(s) {
     const pk = app.packages.filter((p) => !p.system || p.system === s.key);
     const dir = h('div', { class: 'grid g4 sumstrip' }); refs['dir' + s.id] = dir;
-    const addCustom = (kind) => { const l = { id: uid('ln'), kind, name: '', unit: kind === 'labor' ? 'man-day' : kind === 'equipment' ? 'day' : 'pc', qty: 1, unitCost: 0, people: 1, location: '' }; s.lines.push(l); pendingFocus = 'ln-' + l.id; markDirty(); drawBody(); };
+    const addCustom = (kind) => { const l = { id: uid('ln'), kind, name: '', unit: kind === 'labor' ? 'man-day' : kind === 'equipment' ? 'day' : 'pc', qty: 1, unitCost: 0, people: 1, days: 1, device: false, location: '' }; s.lines.push(l); pendingFocus = 'ln-' + l.id; markDirty(); drawBody(); };
     const tools = ro() ? null : h('div', { class: 'row' },
       pk.length ? select([['', 'Apply a package…'], ...pk.map((p) => [p.id, p.name])], '', (v) => { if (v) applyPackage(s, app.packages.find((p) => p.id === v)); }, { style: { maxWidth: '320px' } }) : null,
       h('button', { onclick: () => pickCatalog(s, '') }, '+ From catalog'),
       select([['', '+ Custom line…'], ['material', 'Material'], ['labor', 'Labor'], ['equipment', 'Equipment']], '', (v) => { if (v) addCustom(v); }, { style: { width: '160px' } }));
     return [
       h('div', { class: 'card card-pad stack' }, h('div', { class: 'row between' }, h('div', null, h('h3', null, s.name), h('div', { class: 'small muted' }, `${s.category ? s.category + ' · ' : ''}BOQ quantity: ${s.qty} ${s.unit || ''}${s.where ? ' · ' + s.where : ''}`)), tools),
+        s.useDays && s.lines.length && !ro() ? h('div', { class: 'row small' }, h('span', { class: 'muted' }, 'Days for all lines:'), (() => { const i = h('input', { type: 'number', min: 0, step: 'any', class: 'num', style: { width: '90px' }, placeholder: 'e.g. 7' }); return [i, h('button', { class: 'btn-sm', onclick: () => { const v = Number(i.value); if (!(v >= 0) || i.value === '') return; s.lines.forEach((l) => { l.days = v; }); markDirty(); drawBody(); } }, 'Apply')]; })()) : null,
         s.lines.length ? KINDS.map((k) => linesTable(s, k)) : h('div', { class: 'empty', style: { padding: '24px 8px' } }, h('strong', null, 'No items yet.'), h('div', { class: 'small' }, pk.length ? 'Apply a package above for a ready-made list, or add items from the catalog.' : 'Add items from the catalog, or type a custom line.')),
         warnBox((x) => x.text.includes('"' + s.name + '"'))),
       s.lines.length ? h('div', { class: 'card card-pad' }, dir) : null,
       h('details', { class: 'card card-pad', open: !!Number(s.markup && s.markup.pct) },
         h('summary', { class: 'small', style: { cursor: 'pointer', fontWeight: 600 } }, 'Advanced: section title, group, markup inside this system, client description'),
         h('div', { class: 'grid g3', style: { marginTop: '10px' } },
-          field('First section title (Exhibit B)', bind(s, 'matLabel', { placeholder: 'Materials' }), 'e.g. Transportation, Supervision, Lodging'), field('Group in the BOQ', bind(s, 'category', { placeholder: '(none)' }), 'e.g. General requirements'), h('span'),
+          field('First section title (Exhibit B)', bind(s, 'matLabel', { placeholder: 'Materials' }), 'e.g. Transportation, Supervision, Lodging'), field('Group in the BOQ', bind(s, 'category', { placeholder: '(none)' }), 'e.g. General requirements'),
+          h('label', { class: 'row small', style: { alignSelf: 'end', paddingBottom: '8px' } }, h('input', { type: 'checkbox', checked: !!s.useDays, disabled: ro(), onchange: (e) => { s.useDays = e.target.checked; markDirty(); drawBody(); } }), 'Multiply each line by days'),
           field('Markup label', bind(s.markup, 'label')), field('Markup %', numIn(s.markup, 'pct', { min: 0 }), 'Usually 0: markup is set on the Pricing page'),
           h('div', { class: 'span3' }, field('Client-friendly description (Proposal)', bind(s, 'clientDescription', { multiline: true, rows: 3 }))))),
     ];
@@ -258,20 +264,36 @@ function editor(q) {
     const lines = s.lines.filter((l) => l.kind === kind);
     if (!lines.length) return null;
     const sub = h('span'); refs['sec' + s.id + kind] = sub;
-    const labor = kind === 'labor';
+    const labor = kind === 'labor', mat = kind === 'material', days = !!s.useDays;
     const rows = lines.map((l) => {
       const amt = h('td', { class: 'num c-amt' }); refs['ln' + l.id] = amt;
+      // labor per outlet/device: the quantity follows the tagged devices (input hidden while automatic)
+      const qin = numIn(l, 'qty', { min: 0 });
+      const qauto = h('span', { class: 'qauto', title: 'Total of the devices ticked above. Click to type a quantity instead.' }, '0');
+      const qcell = h('td', { class: 'c-qty' }, qin, labor ? qauto : null);
+      if (labor) {
+        qauto.addEventListener('click', () => { if (ro()) return; l.qty = Number(refs['qa' + l.id].dataset.v) || l.qty; l.manualQty = true; markDirty(); });
+        refs['qa' + l.id] = qauto; refs['qi' + l.id] = qin;
+        qin.addEventListener('dblclick', () => { if (!ro() && isDeviceUnit(l.unit) && l.manualQty) { l.manualQty = false; markDirty(); } });
+      }
       return h('tr', null,
         h('td', { class: 'c-name' }, bind(l, 'name', { id: 'ln-' + l.id, placeholder: 'Description' })),
         labor ? h('td', { class: 'c-ppl' }, numIn(l, 'people', { min: 0, title: 'People' })) : h('td', { class: 'c-loc hide-sm' }, bind(l, 'location', { placeholder: 'Where' })),
-        h('td', { class: 'c-qty' }, numIn(l, 'qty', { min: 0 })), h('td', { class: 'c-unit' }, bind(l, 'unit')),
+        mat ? h('td', { class: 'c-dev', title: 'Counts as a device / outlet' }, h('input', { type: 'checkbox', checked: !!l.device, disabled: ro(), 'aria-label': 'Counts as a device', onchange: (e) => { l.device = e.target.checked; markDirty(); } })) : null,
+        qcell, h('td', { class: 'c-unit' }, bind(l, 'unit')),
+        days ? h('td', { class: 'c-days' }, numIn(l, 'days', { min: 0, title: 'Days' })) : null,
         h('td', { class: 'c-cost' }, numIn(l, 'unitCost', { min: 0 })), amt,
         h('td', { class: 'c-x' }, ro() ? null : h('button', { class: 'icon-btn', title: 'Remove line', 'aria-label': 'Remove line', onclick: () => { s.lines = s.lines.filter((x) => x !== l); markDirty(); drawBody(); } }, '✕')));
     });
+    const cols = 6 + (days ? 1 : 0) + (mat ? 1 : 0);
+    const devNote = labor && lines.some((l) => isDeviceUnit(l.unit)) ? (refs['devnote' + s.id] = h('div', { class: 'small muted', style: { padding: '4px 6px' } })) : null;
     return h('div', null, h('div', { class: 'sec-title' }, h('span', null, kindLabel(s, kind))),
       h('div', { class: 'table-wrap' }, h('table', { class: 'lines' },
-        h('thead', null, h('tr', null, h('th', null, 'Description'), labor ? h('th', { class: 'num' }, 'People') : h('th', { class: 'hide-sm' }, 'Location / notes'), h('th', { class: 'num' }, 'Qty'), h('th', null, 'Unit'), h('th', { class: 'num' }, labor ? 'Rate' : 'Unit cost'), h('th', { class: 'num' }, 'Amount'), h('th'))),
-        h('tbody', null, rows), h('tfoot', null, h('tr', null, h('td', { colspan: 5 }, `Subtotal, ${kindLabel(s, kind).toLowerCase()}`), h('td', { class: 'num' }, sub), h('td'))))));
+        h('thead', null, h('tr', null, h('th', null, 'Description'), labor ? h('th', { class: 'num' }, 'People') : h('th', { class: 'hide-sm' }, 'Location / notes'),
+          mat ? h('th', { title: 'Tick the products that count as a device or outlet. Labor per outlet/device uses their total.' }, 'Device') : null,
+          h('th', { class: 'num' }, 'Qty'), h('th', null, 'Unit'), days ? h('th', { class: 'num', title: 'Each line is multiplied by its days' }, '× Days') : null,
+          h('th', { class: 'num' }, labor ? 'Rate' : 'Unit cost'), h('th', { class: 'num' }, 'Amount'), h('th'))),
+        h('tbody', null, rows), h('tfoot', null, h('tr', null, h('td', { colspan: cols - 1 }, `Subtotal, ${kindLabel(s, kind).toLowerCase()}`), h('td', { class: 'num' }, sub), h('td'))))), devNote);
   }
   function pickCatalog(s, kind) {
     let term = '', allSys = false, k = kind;
@@ -297,7 +319,7 @@ function editor(q) {
     let added = 0, missing = 0;
     for (const pl of p.lines) {
       const it = app.catalog.find((c) => c.id === pl.catalogId);
-      if (it) { s.lines.push(lineFromCatalog(it, pl.qty)); added++; } else if (pl.name) { s.lines.push({ id: uid('ln'), kind: pl.kind || 'material', name: pl.name, unit: pl.unit || 'pc', unitCost: pl.unitCost || 0, qty: pl.qty || 1, people: 1, location: '' }); added++; } else missing++;
+      if (it) { s.lines.push(lineFromCatalog(it, pl.qty, pl.days || 1)); added++; } else if (pl.name) { s.lines.push({ id: uid('ln'), kind: pl.kind || 'material', name: pl.name, unit: pl.unit || 'pc', unitCost: pl.unitCost || 0, qty: pl.qty || 1, people: 1, location: '' }); added++; } else missing++;
     }
     toast(`Added ${added} lines from "${p.name}"${missing ? `, ${missing} catalog items no longer exist` : ''}. Adjust quantities as needed.`);
     markDirty(); drawBody();

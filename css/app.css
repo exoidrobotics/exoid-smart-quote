@@ -186,3 +186,12 @@ tr.cat-row td { background: var(--brand-tint); font-weight: 700; color: var(--br
 
 .span4 { grid-column: span 4; }
 @media (max-width: 640px) { .span4 { grid-column: auto; } }
+
+.lines .c-dev { width: 56px; text-align: center; } .lines .c-days { width: 70px; }
+.lines th:has(+ .c-dev), .lines .c-dev input { cursor: pointer; }
+.qauto { display: inline-block; padding: 5px 8px; font-variant-numeric: tabular-nums; background: var(--brand-tint); border-radius: 6px; cursor: pointer; white-space: nowrap; font-size: 13px; }
+.qauto[hidden] { display: none; } .lines input[hidden] { display: none; }
+
+td.c-dev { width: 64px; text-align: center; }
+
+.lines .c-unit { width: 104px; min-width: 96px; }

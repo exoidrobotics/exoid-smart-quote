@@ -53,7 +53,8 @@ export function renderSettings() {
       s.systemTypes.map((x, i) => h('div', { class: 'card card-pad grid g4' },
         h('div', { class: 'span2' }, field('Name', t(x, 'name'))), field('Group in the BOQ', t(x, 'category'), 'e.g. General requirements'), field('Unit', t(x, 'unit')),
         h('div', { class: 'span2' }, field('Short description (BOQ)', t(x, 'description'))), field('First section title (Exhibit B)', t(x, 'matLabel'), 'Blank = Materials'),
-        h('div', { class: 'row', style: { alignItems: 'end', justifyContent: 'flex-end' } }, h('button', { class: 'btn-sm', disabled: i === 0, onclick: () => { s.systemTypes.splice(i - 1, 0, s.systemTypes.splice(i, 1)[0]); redraw(); } }, '↑'), rm(s.systemTypes, x, redraw)),
+        h('label', { class: 'row small', style: { alignSelf: 'end', paddingBottom: '8px' } }, h('input', { type: 'checkbox', checked: !!x.useDays, onchange: (e) => { x.useDays = e.target.checked; } }), 'Multiply lines by days'),
+        h('div', { class: 'row span4', style: { justifyContent: 'flex-end' } }, h('button', { class: 'btn-sm', disabled: i === 0, onclick: () => { s.systemTypes.splice(i - 1, 0, s.systemTypes.splice(i, 1)[0]); redraw(); } }, '↑'), rm(s.systemTypes, x, redraw)),
         h('div', { class: 'span4' }, field('Client-friendly description (Proposal)', t(x, 'clientDescription', { multiline: true, rows: 2 }))))),
       h('div', null, h('button', { class: 'btn-sm', onclick: () => { s.systemTypes.push({ key: uid('st'), name: 'New system', unit: 'lot', description: '', category: '', matLabel: '', clientDescription: '' }); redraw(); } }, '+ Add system')));
     redraw(); return wrap;

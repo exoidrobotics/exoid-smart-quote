@@ -4,7 +4,7 @@ import { demoData } from './mock-data.js';
 
 export const DEMO_LOGIN = { code: 'DEMO', password: 'demo1234' };   // made-up demo credentials, not a real account
 const KEY = 'exoid-sq-demo-db-v1';
-const DEMO_VER = 2;                          // bump when the demo data structure changes
+const DEMO_VER = 3;                          // bump when the demo data structure changes
 const err = (code, message, data) => Object.assign(new Error(message), { code, data });
 const now = () => new Date().toISOString();
 const rid = (p) => p + '_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);

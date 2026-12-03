@@ -82,3 +82,23 @@ test('numbering: categories group their items, loose systems get their own numbe
     ['1.0 General requirements', '1.1 Mobilization', '1.2 Project management', '2 Lighting', '3.0 Control', '3.1 Control panels', '3.2 Floor plan']);
   assert.deepEqual(orderedSystems([a, b, c]).map((x) => x.name), ['Mobilization', 'Project management', 'Lighting']);
 });
+
+test('days multiplier applies only where the system uses days', () => {
+  const lines = [L('material', 'Fuel', 16, 30), L('equipment', 'Vehicle', 2, 200)];
+  lines[0].days = 30;
+  assert.equal(calcSystem({ lines, useDays: true }).direct, 1440000 + 40000);   // 16 x 30 x 30 days + vehicle
+  assert.equal(calcSystem({ lines }).direct, 48000 + 40000);                    // not enabled: days ignored
+  assert.equal(calcSystem({ lines: [{ ...lines[0], days: '' }], useDays: true }).direct, 48000);   // blank = 1
+});
+
+test('labor per outlet/device takes the total of tagged devices', () => {
+  const sw = (n, q, dev) => ({ ...L('material', n, q, 1000), device: dev });
+  const lab = (unit, extra = {}) => ({ ...L('labor', 'Technician', 5, 800), unit, ...extra });
+  const s = calcSystem({ lines: [sw('1-gang', 18, true), sw('2-gang', 6, true), sw('Gateway', 1, false), lab('man-outlet'), lab('man-device'), lab('man-day')] });
+  assert.equal(s.devices, 24);
+  assert.deepEqual(s.lines.filter((l) => l.kind === 'labor').map((l) => l.qty), [24, 24, 5]);       // man-day keeps its own quantity
+  assert.equal(s.labor, 24 * 80000 * 2 + 5 * 80000);
+  assert.equal(calcSystem({ lines: [sw('1-gang', 18, false), lab('man-outlet')] }).lines[1].qty, 5); // nothing tagged: typed quantity kept
+  assert.equal(calcSystem({ lines: [sw('1-gang', 18, true), lab('man-outlet', { manualQty: true })] }).lines[1].qty, 5); // manual override
+  assert.equal(calcSystem({ lines: [sw('x', 3, true), lab('Man-Devices')] }).lines[1].qty, 3);
+});

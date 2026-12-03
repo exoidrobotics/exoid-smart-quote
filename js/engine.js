@@ -12,13 +12,23 @@ export function roundCents(x) {
 export const toCents = (pesos) => roundCents((Number(pesos) || 0) * 100);
 export const pct = (cents, percent) => roundCents((cents * (Number(percent) || 0)) / 100);
 
+// Optional multiplier "days" (Mobilization fuel = rate x km x days). Blank or missing = 1.
+const mult = (v) => (v === undefined || v === null || v === '' ? 1 : Number(v) || 0);
 export function lineAmount(line) {
   const people = line.kind === 'labor' ? (Number(line.people) || 1) : 1;
-  return roundCents(toCents(line.unitCost) * (Number(line.qty) || 0) * people);
+  return roundCents(toCents(line.unitCost) * (Number(line.qty) || 0) * people * mult(line.days));
 }
+// Labor measured per outlet or per device takes its quantity from the devices in the same system.
+export const isDeviceUnit = (u) => /^man[- ]?(outlet|device)s?$/i.test(String(u || '').trim());
 
 export function calcSystem(sys) {
-  const lines = (sys.lines || []).map((l) => ({ ...l, amount: lineAmount(l) }));
+  const raw = sys.lines || [];
+  const devices = raw.filter((l) => l.kind === 'material' && l.device).reduce((a, l) => a + (Number(l.qty) || 0), 0);
+  const lines = raw.map((l) => {
+    const auto = l.kind === 'labor' && isDeviceUnit(l.unit) && !l.manualQty && devices > 0;   // no tagged devices yet: keep the typed quantity
+    const row = { ...l, qty: auto ? devices : l.qty, qtyAuto: auto, days: sys.useDays ? l.days : 1 };
+    return { ...row, amount: lineAmount(row) };
+  });
   const by = (k) => lines.filter((l) => l.kind === k).reduce((a, l) => a + l.amount, 0);
   const materials = by('material'), labor = by('labor'), equipment = by('equipment');
   const direct = materials + labor + equipment;
@@ -26,7 +36,7 @@ export function calcSystem(sys) {
   const markupAmount = pct(direct, markupPct);
   const unitPrice = direct + markupAmount;
   const qty = sys.qty === undefined || sys.qty === '' ? 1 : Number(sys.qty) || 0;
-  return { ...sys, lines, materials, labor, equipment, direct, markupPct, markupAmount, unitPrice, qty,
+  return { ...sys, lines, devices, materials, labor, equipment, direct, markupPct, markupAmount, unitPrice, qty,
     amount: roundCents(unitPrice * qty), cost: roundCents(direct * qty) };
 }
 

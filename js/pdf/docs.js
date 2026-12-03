@@ -113,18 +113,25 @@ function dupa(c) {
   const items = boqRows(c.r.systems).filter((e) => e.type === 'item');
   items.forEach((e, i) => {
     const x = e.sys;
+    const days = !!x.useDays;
     const sec = (title, kind) => {
       const ls = x.lines.filter((l) => l.kind === kind);
       if (!ls.length) return [];
       const labor = kind === 'labor';
-      const head = labor ? [th('Description'), th('People', 'right'), th('Qty', 'right'), th('Unit'), th('Rate', 'right'), th('Amount', 'right')]
-        : [th('Description'), th('Location / notes'), th('Qty', 'right'), th('Unit'), th('Unit cost', 'right'), th('Amount', 'right')];
-      const rows = ls.map((l) => labor
-        ? [l.name, { text: String(l.people || 1), alignment: 'right' }, { text: String(l.qty), alignment: 'right' }, l.unit || '', { text: fmtNum(Math.round(Number(l.unitCost) * 100)), alignment: 'right' }, { text: fmtNum(l.amount), alignment: 'right' }]
-        : [{ stack: [l.name, l.brand ? { text: l.brand, fontSize: 7, color: GREY } : null].filter(Boolean) }, { text: l.location || '', color: GREY, fontSize: 7.5 }, { text: String(l.qty), alignment: 'right' }, l.unit || '', { text: fmtNum(Math.round(Number(l.unitCost) * 100)), alignment: 'right' }, { text: fmtNum(l.amount), alignment: 'right' }]);
-      const tot = ls.reduce((a, l) => a + l.amount, 0);
-      rows.push([{ text: `Subtotal, ${title.toLowerCase()}`, bold: true, colSpan: 5 }, {}, {}, {}, {}, { text: fmtNum(tot), bold: true, alignment: 'right' }]);
-      return [sectionLabel(title), { table: { headerRows: 1, dontBreakRows: true, widths: labor ? ['*', 40, 34, 56, 56, 64] : ['*', 120, 30, 34, 56, 64], body: [head, ...rows] }, layout: tableLayout }];
+      const money = (v) => ({ text: fmtNum(Math.round(Number(v) * 100)), alignment: 'right' });
+      const head = labor ? [th('Description'), th('People', 'right'), th('Qty', 'right'), th('Unit'), ...(days ? [th('Days', 'right')] : []), th('Rate', 'right'), th('Amount', 'right')]
+                         : [th('Description'), th('Location / notes'), th('Qty', 'right'), th('Unit'), ...(days ? [th('Days', 'right')] : []), th('Unit cost', 'right'), th('Amount', 'right')];
+      const rows = ls.map((l) => {
+        const d = days ? [{ text: String(l.days === '' || l.days == null ? 1 : l.days), alignment: 'right' }] : [];
+        return labor
+          ? [l.name, { text: String(l.people || 1), alignment: 'right' }, { text: String(l.qty), alignment: 'right' }, l.unit || '', ...d, money(l.unitCost), { text: fmtNum(l.amount), alignment: 'right' }]
+          : [{ stack: [l.name, l.brand ? { text: l.brand, fontSize: 7, color: GREY } : null].filter(Boolean) }, { text: l.location || '', color: GREY, fontSize: 7.5 }, { text: String(l.qty), alignment: 'right' }, l.unit || '', ...d, money(l.unitCost), { text: fmtNum(l.amount), alignment: 'right' }];
+      });
+      const tot = ls.reduce((a, l) => a + l.amount, 0), span = head.length - 1;
+      rows.push([{ text: `Subtotal, ${title.toLowerCase()}`, bold: true, colSpan: span }, ...Array(span - 1).fill({}), { text: fmtNum(tot), bold: true, alignment: 'right' }]);
+      const widths = labor ? ['*', 38, 32, 54, ...(days ? [30] : []), 54, 64] : ['*', days ? 96 : 120, 30, 34, ...(days ? [30] : []), 54, 64];
+      const note = labor && x.devices > 0 && ls.some((l) => l.qtyAuto) ? { text: `Quantity per outlet/device = ${x.devices} installed devices.`, fontSize: 7, color: GREY, margin: [0, 3, 0, 0] } : null;
+      return [sectionLabel(title), { table: { headerRows: 1, dontBreakRows: true, widths, body: [head, ...rows] }, layout: tableLayout }, note];
     };
     const first = x.matLabel || 'Materials';
     const sum = [[`A. ${first}`, x.materials], ['B. Labor', x.labor], ['C. Equipment', x.equipment]].map(([k, v]) => [k, { text: fmtNum(v), alignment: 'right' }]);
