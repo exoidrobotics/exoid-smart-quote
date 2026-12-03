@@ -41,6 +41,12 @@ large quotes chunked under the cell limit, formula-like text stored as text, bac
 mutation-checked) plus a browser end-to-end run of the real app against the real backend code. `tests/live-check.mjs` checks a deployed URL.
 The app shows a first-run screen when the Sheet has no settings.
 
+## Live (connected)
+
+The site is connected to the owner's Google Apps Script deployment (`js/config.js`), so it is no longer a demo. The deployed backend passed `tests/live-check.mjs`
+(no data without a token, wrong sign-in refused) and the app's sign-in screen was checked against it from a browser. The Sheet already holds the catalog,
+packages and settings. Add or change users from the Sheet's Exoid menu.
+
 ## Next
 
 5. Apps Script backend (login with hashed password, tokens, lockout, locking, chunked storage, backups) and security tests.

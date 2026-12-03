@@ -6,8 +6,8 @@ catalog or a package, set markup (OCM, CP) and the payment schedule, and downloa
 
 - Static web app (plain HTML/CSS/JS, no build step), served by GitHub Pages.
 - Backend: Google Apps Script bound to a private Google Sheet (in progress; see `docs/PLAN.md`).
-- Until the backend URL is set in `js/config.js`, the app runs in **demo mode** with made-up data saved only in your browser
-  (user code `DEMO`, password `demo1234`, both made up).
+- Live: the app signs in against the owner's private Sheet through the Apps Script backend (`js/config.js`). With `API_URL` empty (or `?mock=1`) it runs in a
+  **demo mode** with made-up data saved only in your browser (user code `DEMO`, password `demo1234`, both made up).
 
 This repository is public. It contains no client data, prices, rates, bank details or credentials; those live only in the
 private Sheet and are imported after login.
