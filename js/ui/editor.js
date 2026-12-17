@@ -1,3 +1,4 @@
+import { BUILD } from '../config.js';
 import { api } from '../api.js';
 import { app, page, handleError, silentHash } from '../main.js';
 import { calculate, calcSystem, fmtPeso, fmtNum, fmtPct, KINDS, boqRows, orderedSystems, isDeviceUnit } from '../engine.js';
@@ -434,7 +435,7 @@ function editor(q) {
     if (!keys.length) return toast('Choose at least one document.', true);
     try {
       toast('Preparing PDF…');
-      const { buildPdf } = await import('../pdf/docs.js');
+      const { buildPdf } = await import('../pdf/docs.js?v=' + BUILD);
       const { blob, name } = await buildPdf(keys, src || q, app.settings);
       const url = URL.createObjectURL(blob);
       const narrow = window.matchMedia('(max-width: 760px)').matches;

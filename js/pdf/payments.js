@@ -1,8 +1,9 @@
 // Acknowledgement Receipt and Statement of Account PDFs (same look as the quotation documents).
 import { fmtPeso } from '../engine.js';
-import { pdfKit } from './docs.js';
+import { BUILD } from '../config.js';
 import { pesoWords, statementModel } from '../payments-calc.js';
 
+const { pdfKit } = await import('./docs.js?v=' + BUILD);   // versioned so a cached older docs.js is never mixed in
 const { ORANGE, INK, GREY, LINE, TINT, fmtDate, th, tableLayout, sectionLabel, richText, toDataUrl, pdfMakeReady } = pdfKit;
 const GREEN = '#1E8E4E';
 const clean = (s) => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();

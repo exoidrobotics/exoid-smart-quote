@@ -1,3 +1,4 @@
+import { BUILD } from '../config.js';
 // Payments: acknowledgement receipts and statements of account.
 import { api } from '../api.js';
 import { app, page, handleError, silentHash } from '../main.js';
@@ -30,7 +31,7 @@ async function showPdf(r) {
 async function receiptPdf(receipt) {
   toast('Preparing PDF…');
   const [quote, all] = await Promise.all([api.getQuote(receipt.quoteId), api.listReceipts(receipt.quoteId)]);
-  const { buildReceiptPdf } = await import('../pdf/payments.js');
+  const { buildReceiptPdf } = await import('../pdf/payments.js?v=' + BUILD);
   showPdf(await buildReceiptPdf(receipt, quote, calculate(quote).total, all, app.settings));
 }
 
@@ -216,7 +217,7 @@ async function statementPage(qid) {
   };
   const openPdf = async () => {
     if (dirty && !(await save())) return;
-    try { toast('Preparing PDF…'); const { buildStatementPdf } = await import('../pdf/payments.js'); showPdf(await buildStatementPdf(model(), payload(), quote, app.settings)); } catch (e) { handleError(e); }
+    try { toast('Preparing PDF…'); const { buildStatementPdf } = await import('../pdf/payments.js?v=' + BUILD); showPdf(await buildStatementPdf(model(), payload(), quote, app.settings)); } catch (e) { handleError(e); }
   };
   const stageSel = select([['', 'Whole balance'], ...calc.payment.map((p) => [p.id, `Up to ${p.name}`])], st.billingStageId, (v) => { st.billingStageId = v; mark(); drawPreview(); });
   const sigSel = select([['', 'First person in Signatories'], ...sigs.map((p) => [p.id, p.name])], st.preparedBy, (v) => { st.preparedBy = v; mark(); });
