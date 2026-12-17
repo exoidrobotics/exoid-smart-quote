@@ -4,7 +4,7 @@ import { demoData } from './mock-data.js';
 
 export const DEMO_LOGIN = { code: 'DEMO', password: 'demo1234' };   // made-up demo credentials, not a real account
 const KEY = 'exoid-sq-demo-db-v1';
-const DEMO_VER = 4;                          // bump when the demo data structure changes
+const DEMO_VER = 5;                          // bump when the demo data structure changes
 const err = (code, message, data) => Object.assign(new Error(message), { code, data });
 const now = () => new Date().toISOString();
 const rid = (p) => p + '_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
@@ -99,12 +99,50 @@ export async function mockApi(action, p, token) {
       db.packages.forEach((k) => { k.lines = (k.lines || []).filter((l) => !drop.has(l.catalogId)); });     // packages never point at a deleted item
       save(); return { removed: drop.size, packages: db.packages };
     }
+    case 'listReceipts': return clone((db.receipts || []).filter((r) => !p || !p.quoteId || r.quoteId === p.quoteId)
+      .sort((a, b) => b.date.localeCompare(a.date) || b.number.localeCompare(a.number)));
+    case 'saveReceipt': {
+      db.receipts = db.receipts || [];
+      const r = p.receipt; const qq = r && db.quotes[r.quoteId];
+      if (!qq) throw err('bad', 'Choose the quote this payment is for.');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(r.date || '')) throw err('bad', 'Enter the date the payment was received.');
+      const amt = Math.round(Number(r.amountCents) || 0); if (!(amt > 0)) throw err('bad', 'The amount must be more than zero.');
+      let x;
+      if (!r.id) {
+        const d = db.settings.defaults; d.nextReceiptNumber = d.nextReceiptNumber || db.receipts.length + 1;
+        let n = d.nextReceiptNumber, number; do { number = `${d.receiptPrefix || 'AR'}-${new Date().getFullYear()}-${String(n).padStart(4, '0')}`; n++; } while (db.receipts.some((y) => y.number === number));
+        d.nextReceiptNumber = n;
+        x = { id: rid('r'), number, status: 'active', voidReason: '', createdAt: now(), createdBy: user, version: 0 }; db.receipts.push(x);
+      } else {
+        x = db.receipts.find((y) => y.id === r.id); if (!x) throw err('not-found', 'Receipt not found.');
+        if (x.version !== r.version) throw err('conflict', `This receipt was changed by ${x.updatedBy}. Reload it first.`, { updatedBy: x.updatedBy, updatedAt: x.updatedAt });
+        if (x.status === 'void') throw err('frozen', 'This receipt is void. Restore it first to change it.');
+      }
+      Object.assign(x, { date: r.date, quoteId: qq.id, quoteNumber: qq.number, client: qq.client && qq.client.name, project: qq.project && qq.project.name, amountCents: amt,
+        method: r.method || '', reference: r.reference || '', description: r.description || '', stageId: r.stageId || '', stageName: r.stageName || '',
+        receivedByName: r.receivedByName || '', receivedByPosition: r.receivedByPosition || '', notes: r.notes || '' });
+      x.version++; x.updatedAt = now(); x.updatedBy = user; save(); return clone(x);
+    }
+    case 'voidReceipt': {
+      const x = (db.receipts || []).find((y) => y.id === p.id); if (!x) throw err('not-found', 'Receipt not found.');
+      if (x.version !== p.version) throw err('conflict', 'Reload this receipt first.');
+      const v = p.void !== false; if (v && !String(p.reason || '').trim()) throw err('bad', 'Say why this receipt is being voided.');
+      x.status = v ? 'void' : 'active'; x.voidReason = v ? p.reason : ''; x.version++; x.updatedAt = now(); x.updatedBy = user; save(); return clone(x);
+    }
+    case 'getStatement': return clone((db.statements || {})[p.quoteId] || { quoteId: p.quoteId, statementDate: '', dueDate: '', billingStageId: '', note: '', preparedBy: '', extras: [], version: 0, updatedAt: '', updatedBy: '' });
+    case 'saveStatement': {
+      db.statements = db.statements || {}; const st = p.statement; const cur = db.statements[st.quoteId] || { version: 0 };
+      if (cur.version !== st.version) throw err('conflict', 'This statement was changed by ' + cur.updatedBy + '. Reload it first.', { updatedBy: cur.updatedBy, updatedAt: cur.updatedAt });
+      const out = { ...clone(st), version: cur.version + 1, updatedAt: now(), updatedBy: user, extras: (st.extras || []).map((e) => ({ ...e, amount: Math.round(Number(e.amount) || 0) })) };
+      db.statements[st.quoteId] = out; save(); return clone(out);
+    }
     case 'savePackages': db.packages = p.packages; save(); return db.packages;
     case 'saveSettings': db.settings = p.settings; save(); return db.settings;
-    case 'exportAll': return { format: 'exoid-smart-quote', version: 1, exportedAt: now(), settings: db.settings, catalog: db.catalog, packages: db.packages, quotes: db.quotes, revisions: db.revisions };
+    case 'exportAll': return { format: 'exoid-smart-quote', version: 1, exportedAt: now(), settings: db.settings, catalog: db.catalog, packages: db.packages, quotes: db.quotes, revisions: db.revisions, receipts: db.receipts || [], statements: db.statements || {} };
     case 'importAll': {
       const d = p.data; if (!d || d.format !== 'exoid-smart-quote') throw err('bad', 'Not an Exoid Smart Quote file.');
       if (d.settings) db.settings = d.settings; if (d.catalog) db.catalog = d.catalog; if (d.packages) db.packages = d.packages;
+      if (d.receipts) db.receipts = d.receipts; if (d.statements) db.statements = d.statements;
       if (d.quotes) Object.assign(db.quotes, d.quotes); if (d.revisions) Object.assign(db.revisions, d.revisions);
       save(); return true;
     }

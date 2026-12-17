@@ -200,3 +200,10 @@ td.c-dev { width: 64px; text-align: center; }
 .price-in.saving { opacity: .55; } .price-in.saved { border-color: var(--ok); background: #F2FBF6; }
 td.c-price { width: 140px; } td.c-sel { width: 34px; } td.c-del { width: 90px; text-align: right; }
 button.armed { background: var(--err); border-color: var(--err); color: #fff; font-weight: 600; }
+
+/* payments */
+.tabs a.btn-tab { border-bottom: 2px solid transparent; padding: 9px 12px; font-weight: 500; color: var(--ink-2); text-decoration: none; white-space: nowrap; }
+.tabs a.btn-tab.active { border-bottom-color: var(--brand); color: var(--ink); }
+.sum-row.strong { font-weight: 700; border-top: 1px solid var(--line); margin-top: 3px; padding-top: 6px; }
+tr.voided td { color: var(--muted); text-decoration: line-through; } tr.voided td:last-child { text-decoration: none; }
+@media (max-width: 860px) { main .grid[style*="minmax(0,3fr)"] { grid-template-columns: 1fr !important; } }

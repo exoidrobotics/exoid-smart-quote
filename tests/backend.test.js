@@ -210,3 +210,55 @@ test('catalog delete: removes rows, prunes packages, leaves saved quotes alone, 
   assert.equal(b.call('saveCatalog', { items: [{ ...items[1], unitCost: 250.5 }] }, t1).data.find((c) => c.id === items[1].id).unitCost, 250.5, 'inline price edit saves one item');
   assert.equal(b.call('bootstrap', {}, t1).data.catalog.length, 2, 'and does not bring deleted items back');
 });
+
+test('receipts: numbering, validation, conflicts, void, export/import', () => {
+  const { b, t1, t2 } = ready();
+  b.call('saveSettings', { settings: settings() }, t1);
+  const q = b.call('saveQuote', { quote: quote() }, t1).data;
+  const rc = (extra = {}) => ({ quoteId: q.id, date: '2026-03-01', amountCents: 5000000, method: 'Cash', stageName: 'Down payment', receivedByName: 'Test Person', ...extra });
+  assert.equal(b.call('saveReceipt', { receipt: rc({ quoteId: 'q_doesnotexist1' }) }, t1).ok, false);
+  assert.equal(b.call('saveReceipt', { receipt: rc({ date: 'yesterday' }) }, t1).ok, false);
+  assert.equal(b.call('saveReceipt', { receipt: rc({ amountCents: 0 }) }, t1).ok, false);
+  assert.equal(b.call('saveReceipt', { receipt: rc({ amountCents: -5 }) }, t1).ok, false);
+  const a = b.call('saveReceipt', { receipt: rc() }, t1).data, c = b.call('saveReceipt', { receipt: rc({ amountCents: 123456 }) }, t2).data;
+  assert.match(a.number, /^AR-\d{4}-0001$/); assert.match(c.number, /^AR-\d{4}-0002$/);
+  assert.equal(a.client, 'Client A'); assert.equal(a.quoteNumber, q.number); assert.equal(a.status, 'active');
+  // server owns number / status; stale edits are refused and change nothing
+  const e1 = b.call('saveReceipt', { receipt: { ...a, number: 'HACK', status: 'void', amountCents: 6000000 } }, t1).data;
+  assert.equal(e1.number, a.number); assert.equal(e1.status, 'active'); assert.equal(e1.amountCents, 6000000);
+  const stale = b.call('saveReceipt', { receipt: { ...a, amountCents: 1 } }, t2); assert.equal(stale.error.code, 'conflict');
+  assert.equal(b.call('listReceipts', { quoteId: q.id }, t1).data.find((x) => x.id === a.id).amountCents, 6000000);
+  // void needs a reason, keeps the number, blocks edits, and a new receipt never reuses the number
+  assert.equal(b.call('voidReceipt', { id: c.id, version: c.version }, t1).ok, false);
+  const v = b.call('voidReceipt', { id: c.id, version: c.version, reason: 'Entered twice' }, t1).data;
+  assert.equal(v.status, 'void'); assert.equal(v.voidReason, 'Entered twice');
+  assert.equal(b.call('saveReceipt', { receipt: { ...v, amountCents: 5 } }, t1).error.code, 'frozen');
+  assert.match(b.call('saveReceipt', { receipt: rc() }, t1).data.number, /-0003$/);
+  assert.equal(b.call('voidReceipt', { id: c.id, version: v.version, void: false }, t1).data.status, 'active');
+  assert.equal(b.call('listReceipts', {}, t1).data.length, 3);
+  assert.equal(b.call('listReceipts', { quoteId: 'q_other00000' }, t1).data.length, 0);
+  // a stale browser cannot move the receipt counter backwards
+  b.call('saveSettings', { settings: settings() }, t1);
+  assert.match(b.call('saveReceipt', { receipt: rc() }, t1).data.number, /-0004$/);
+  // export / import round trip
+  const ex = b.call('exportAll', {}, t1).data; assert.equal(ex.receipts.length, 4);
+  const b2 = ready(); b2.b.call('importAll', { data: JSON.parse(JSON.stringify(ex)) }, b2.t1);
+  assert.equal(b2.b.call('listReceipts', {}, b2.t1).data.length, 4);
+});
+
+test('statement: save, versioning, validation, round trip', () => {
+  const { b, t1, t2 } = ready();
+  b.call('saveSettings', { settings: settings() }, t1);
+  const q = b.call('saveQuote', { quote: quote() }, t1).data;
+  const empty = b.call('getStatement', { quoteId: q.id }, t1).data; assert.equal(empty.version, 0); assert.deepEqual(empty.extras, []);
+  assert.equal(b.call('getStatement', { quoteId: 'nope' }, t1).ok, false);
+  const s1 = b.call('saveStatement', { statement: { ...empty, note: 'hello', dueDate: '2026-04-01', dueDateBad: 'x', extras: [{ id: 'e1', date: '2026-03-02', description: 'Extra', amount: 150000.4 }, { description: 'Credit', amount: -50000, date: 'bad' }] } }, t1).data;
+  assert.equal(s1.version, 1); assert.equal(s1.extras[0].amount, 150000); assert.equal(s1.extras[1].date, ''); assert.equal(s1.dueDate, '2026-04-01'); assert.ok(!('dueDateBad' in s1));
+  assert.equal(b.call('saveStatement', { statement: { ...empty, note: 'stale' } }, t2).error.code, 'conflict');
+  assert.equal(b.call('saveStatement', { statement: { ...s1, quoteId: 'q_doesnotexist1' } }, t1).ok, false);
+  assert.equal(b.call('saveStatement', { statement: { ...s1, extras: [{ amount: 1e15 }] } }, t1).ok, false);
+  assert.equal(b.call('getStatement', { quoteId: q.id }, t2).data.note, 'hello');
+  const ex = b.call('exportAll', {}, t1).data; assert.equal(ex.statements[q.id].note, 'hello');
+  const b2 = ready(); b2.b.call('importAll', { data: JSON.parse(JSON.stringify(ex)) }, b2.t1);
+  assert.equal(b2.b.call('getStatement', { quoteId: q.id }, b2.t1).data.extras.length, 2);
+});

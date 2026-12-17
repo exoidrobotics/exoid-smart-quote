@@ -244,3 +244,6 @@ export async function buildPdf(keys, q, s) {
   const blob = await new Promise((res, rej) => { try { pdfMake.createPdf(dd).getBlob(res); } catch (e) { rej(e); } });
   return { blob, name };
 }
+
+// Shared with the receipt and statement documents (js/pdf/payments.js).
+export const pdfKit = { ORANGE, INK, GREY, LINE, TINT, ZEBRA, fmtDate, th, tableLayout, sectionLabel, richText, toDataUrl, pdfMakeReady };

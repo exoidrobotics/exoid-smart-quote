@@ -64,6 +64,11 @@ var ACTIONS_ = {
   restoreQuote:   [true,  function (u, p) { return setDeleted_(u, p, false); }],
   saveCatalog:    [true,  function (u, p) { return saveCatalog_(p); }],
   deleteCatalog:  [true,  function (u, p) { return deleteCatalog_(u, p); }],
+  listReceipts:   [false, function (u, p) { return listReceipts_(p); }],
+  saveReceipt:    [true,  function (u, p) { return saveReceipt_(u, p); }],
+  voidReceipt:    [true,  function (u, p) { return voidReceipt_(u, p); }],
+  getStatement:   [false, function (u, p) { return getStatement_(p); }],
+  saveStatement:  [true,  function (u, p) { return saveStatement_(u, p); }],
   savePackages:   [true,  function (u, p) { return savePackages_(p); }],
   saveSettings:   [true,  function (u, p) { return saveSettings_(p); }],
   importAll:      [true,  function (u, p) { return importAll_(u, p); }]
@@ -221,7 +226,9 @@ var CHUNK = 40000;
 var MAX_QUOTE_JSON = 1000000;
 var QUOTE_COLS = ['id', 'number', 'rev', 'status', 'deleted', 'client', 'project', 'total_cents', 'quote_date', 'updated_at', 'updated_by', 'prepared_by', 'version', 'revisions'];
 var CATALOG_COLS = ['id', 'system', 'kind', 'name', 'brand', 'model', 'unit', 'unit_cost', 'device', 'active', 'notes', 'updated_at'];
-var TEXT_COLS_ = { Quotes: [1, 2, 4, 6, 7, 9, 10, 11, 12], Catalog: [1, 2, 3, 4, 5, 6, 7, 11, 12] };
+var RECEIPT_COLS = ['id', 'number', 'date', 'quote_id', 'quote_number', 'client', 'project', 'amount_cents', 'method', 'reference', 'description', 'stage_id', 'stage_name',
+  'received_by_name', 'received_by_position', 'notes', 'status', 'void_reason', 'created_at', 'created_by', 'updated_at', 'updated_by', 'version'];
+var TEXT_COLS_ = { Quotes: [1, 2, 4, 6, 7, 9, 10, 11, 12], Catalog: [1, 2, 3, 4, 5, 6, 7, 11, 12], Receipts: [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22] };
 
 function ss_() { return SpreadsheetApp.getActiveSpreadsheet(); }
 function sheet_(name) { var s = ss_().getSheetByName(name); if (!s) { ensureSheets_(true); s = ss_().getSheetByName(name); } return s; }
@@ -229,7 +236,7 @@ function sheet_(name) { var s = ss_().getSheetByName(name); if (!s) { ensureShee
 function ensureSheets_(force) {
   var props = PropertiesService.getScriptProperties();
   if (!force && props.getProperty('sheetsReady') === '1') return;
-  var defs = [['Quotes', QUOTE_COLS], ['QuoteData', ['key', 'part', 'json']], ['Catalog', CATALOG_COLS], ['Config', ['key', 'part', 'json']], ['Log', ['time', 'user', 'action', 'detail']]];
+  var defs = [['Quotes', QUOTE_COLS], ['QuoteData', ['key', 'part', 'json']], ['Catalog', CATALOG_COLS], ['Config', ['key', 'part', 'json']], ['Receipts', RECEIPT_COLS], ['Log', ['time', 'user', 'action', 'detail']]];
   defs.forEach(function (d) {
     var sh = ss_().getSheetByName(d[0]) || ss_().insertSheet(d[0]);
     if (sh.getLastRow() < 1) {
@@ -355,6 +362,7 @@ function saveSettings_(p) {
   // The quote number counter belongs to the server: a stale browser must not move it backwards.
   var cur = getSettings_();
   if (cur && cur.defaults && s.defaults && Number(cur.defaults.nextNumber) > Number(s.defaults.nextNumber)) s.defaults.nextNumber = cur.defaults.nextNumber;
+  if (cur && cur.defaults && s.defaults && Number(cur.defaults.nextReceiptNumber) > Number(s.defaults.nextReceiptNumber || 0)) s.defaults.nextReceiptNumber = cur.defaults.nextReceiptNumber;
   blobWrite_(sheet_('Config'), 'settings', JSON.stringify(s));
   return s;
 }
@@ -483,6 +491,117 @@ function setDeleted_(user, p, flag) {
   return true;
 }
 
+// ---------- receipts and statements of account ----------
+// Receipts are never deleted: a wrong one is voided (with a reason) so the numbering and the audit trail stay intact.
+function receiptFromRow_(r) {
+  return { id: String(r[0]), number: String(r[1]), date: String(r[2]), quoteId: String(r[3]), quoteNumber: String(r[4]), client: String(r[5]), project: String(r[6]),
+    amountCents: Math.round(num_(r[7])), method: String(r[8]), reference: String(r[9]), description: String(r[10]), stageId: String(r[11]), stageName: String(r[12]),
+    receivedByName: String(r[13]), receivedByPosition: String(r[14]), notes: String(r[15]), status: String(r[16]) === 'void' ? 'void' : 'active', voidReason: String(r[17]),
+    createdAt: String(r[18]), createdBy: String(r[19]), updatedAt: String(r[20]), updatedBy: String(r[21]), version: num_(r[22]) };
+}
+function receiptToRow_(x) {
+  return [x.id, x.number, x.date, x.quoteId, x.quoteNumber, x.client, x.project, Math.round(num_(x.amountCents)), x.method, x.reference, x.description, x.stageId, x.stageName,
+    x.receivedByName, x.receivedByPosition, x.notes, x.status, x.voidReason, x.createdAt, x.createdBy, x.updatedAt, x.updatedBy, num_(x.version)];
+}
+function receiptsRead_() {
+  var sh = sheet_('Receipts'), last = sh.getLastRow();
+  if (last < 2) return [];
+  return sh.getRange(2, 1, last - 1, RECEIPT_COLS.length).getValues().map(function (r, i) { var x = receiptFromRow_(r); x.row = i + 2; return x; }).filter(function (x) { return x.id; });
+}
+function receiptFind_(id) { var all = receiptsRead_(); for (var i = 0; i < all.length; i++) if (all[i].id === id) return all[i]; return null; }
+function receiptPublic_(x) { var o = {}; Object.keys(x).forEach(function (k) { if (k !== 'row') o[k] = x[k]; }); return o; }
+function receiptStore_(x) {
+  var sh = sheet_('Receipts'), row = receiptToRow_(x);
+  if (x.row) sh.getRange(x.row, 1, 1, RECEIPT_COLS.length).setValues([row]);
+  else { ensureRows_(sh, 1); sh.getRange(sh.getLastRow() + 1, 1, 1, RECEIPT_COLS.length).setValues([row]); }
+}
+function listReceipts_(p) {
+  var qid = p && p.quoteId ? String(p.quoteId) : '';
+  return receiptsRead_().filter(function (x) { return !qid || x.quoteId === qid; }).map(receiptPublic_)
+    .sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : (a.number < b.number ? 1 : -1); });
+}
+function newReceiptNumber_() {
+  var s = getSettings_() || {}, d = s.defaults || {};
+  var prefix = String(d.receiptPrefix || 'AR').replace(/[^A-Za-z0-9-]/g, '').slice(0, 10) || 'AR';
+  var all = receiptsRead_(), taken = {}; all.forEach(function (r) { taken[r.number] = 1; });
+  var n = Number(d.nextReceiptNumber) > 0 ? Math.floor(Number(d.nextReceiptNumber)) : all.length + 1;
+  var year = new Date().getFullYear(), number;
+  do { number = prefix + '-' + year + '-' + ('0000' + n).slice(-4); n++; } while (taken[number]);   // a number is never reused, even after a void
+  if (s.defaults) { s.defaults.nextReceiptNumber = n; blobWrite_(sheet_('Config'), 'settings', JSON.stringify(s)); }
+  return number;
+}
+function isDate_(v) { return /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && !isNaN(new Date(v + 'T00:00:00Z').getTime()); }
+function saveReceipt_(user, p) {
+  var r = p.receipt;
+  if (!r || typeof r !== 'object' || Array.isArray(r)) throw fail_('bad', 'Invalid receipt.');
+  if (!validId_(r.quoteId)) throw fail_('bad', 'Choose the quote this payment is for.');
+  var idx = indexFind_(r.quoteId);
+  if (!idx) throw fail_('not-found', 'Quote not found.');
+  if (!isDate_(r.date)) throw fail_('bad', 'Enter the date the payment was received.');
+  var amount = Math.round(num_(r.amountCents));
+  if (!(amount > 0) || amount > 100000000000) throw fail_('bad', 'The amount must be more than zero.');
+  var now = nowIso_(), x;
+  if (!r.id) {
+    x = { id: 'r_' + Utilities.getUuid().replace(/-/g, '').slice(0, 16), number: newReceiptNumber_(), status: 'active', voidReason: '', createdAt: now, createdBy: user.code, version: 0 };
+  } else {
+    x = receiptFind_(String(r.id));
+    if (!x) throw fail_('not-found', 'Receipt not found.');
+    if (x.version !== num_(r.version)) throw fail_('conflict', 'This receipt was changed by ' + (x.updatedBy || 'someone else') + ' at ' + x.updatedAt + '. Reload it first.', { updatedBy: x.updatedBy, updatedAt: x.updatedAt });
+    if (x.status === 'void') throw fail_('frozen', 'This receipt is void. Restore it first to change it.');
+  }
+  x.date = r.date; x.quoteId = r.quoteId; x.quoteNumber = idx.number; x.client = idx.client; x.project = idx.project; x.amountCents = amount;
+  x.method = str_(r.method, 40); x.reference = str_(r.reference, 80); x.description = str_(r.description, 200); x.stageId = str_(r.stageId, 60); x.stageName = str_(r.stageName, 120);
+  x.receivedByName = str_(r.receivedByName, 80); x.receivedByPosition = str_(r.receivedByPosition, 80); x.notes = str_(r.notes, 1000);
+  x.version = num_(x.version) + 1; x.updatedAt = now; x.updatedBy = user.code;
+  receiptStore_(x); log_(user, 'receipt-save', x.number + ' ' + amount);
+  return receiptPublic_(x);
+}
+function voidReceipt_(user, p) {
+  var x = receiptFind_(String(p.id || ''));
+  if (!x) throw fail_('not-found', 'Receipt not found.');
+  if (x.version !== num_(p.version)) throw fail_('conflict', 'Reload this receipt first.');
+  var doVoid = p.void !== false;
+  if (doVoid && !String(p.reason || '').trim()) throw fail_('bad', 'Say why this receipt is being voided.');
+  x.status = doVoid ? 'void' : 'active'; x.voidReason = doVoid ? str_(p.reason, 300) : '';
+  x.version = x.version + 1; x.updatedAt = nowIso_(); x.updatedBy = user.code;
+  receiptStore_(x); log_(user, doVoid ? 'receipt-void' : 'receipt-restore', x.number);
+  return receiptPublic_(x);
+}
+function emptyStatement_(qid) { return { quoteId: qid, statementDate: '', dueDate: '', billingStageId: '', note: '', preparedBy: '', extras: [], version: 0, updatedAt: '', updatedBy: '' }; }
+function getStatement_(p) {
+  if (!validId_(p.quoteId)) throw fail_('not-found', 'Quote not found.');
+  return readJson_(sheet_('Config'), 'statement:' + p.quoteId) || emptyStatement_(p.quoteId);
+}
+function saveStatement_(user, p) {
+  var st = p.statement;
+  if (!st || typeof st !== 'object' || Array.isArray(st) || !validId_(st.quoteId)) throw fail_('bad', 'Invalid statement.');
+  if (!indexFind_(st.quoteId)) throw fail_('not-found', 'Quote not found.');
+  var cur = getStatement_({ quoteId: st.quoteId });
+  if (num_(cur.version) !== num_(st.version)) throw fail_('conflict', 'This statement was changed by ' + (cur.updatedBy || 'someone else') + '. Reload it first.', { updatedBy: cur.updatedBy, updatedAt: cur.updatedAt });
+  var extras = Array.isArray(st.extras) ? st.extras : [];
+  if (extras.length > 200) throw fail_('bad', 'Too many extra lines.');
+  var out = {
+    quoteId: st.quoteId, statementDate: isDate_(st.statementDate) ? st.statementDate : '', dueDate: isDate_(st.dueDate) ? st.dueDate : '', billingStageId: str_(st.billingStageId, 60),
+    note: str_(st.note, 2000), preparedBy: str_(st.preparedBy, 60), version: num_(cur.version) + 1, updatedAt: nowIso_(), updatedBy: user.code,
+    extras: extras.map(function (e) {
+      var a = Math.round(num_(e && e.amount));
+      if (Math.abs(a) > 100000000000) throw fail_('bad', 'An extra line has too large an amount.');
+      return { id: str_(e && e.id, 40), date: isDate_(e && e.date) ? e.date : '', description: str_(e && e.description, 200), amount: a };
+    })
+  };
+  writeJson_(sheet_('Config'), 'statement:' + st.quoteId, out);
+  log_(user, 'statement-save', st.quoteId);
+  return out;
+}
+function allStatements_() {
+  var sh = sheet_('Config'), last = sh.getLastRow(), out = {};
+  if (last < 2) return out;
+  var keys = {};
+  sh.getRange(2, 1, last - 1, 1).getValues().forEach(function (r) { var k = String(r[0]); if (k.indexOf('statement:') === 0) keys[k] = 1; });
+  Object.keys(keys).forEach(function (k) { var j = readJson_(sh, k); if (j) out[k.slice(10)] = j; });
+  return out;
+}
+
 // ---------- export / import ----------
 function allBlobs_() {
   var sh = sheet_('QuoteData'), last = sh.getLastRow(), out = {};
@@ -497,7 +616,8 @@ function exportAll_() {
     var parts = k.split('|'), obj = JSON.parse(blobs[k]);
     if (parts[1] === 'cur') quotes[parts[0]] = obj; else revisions[parts[0] + ':' + parts[1]] = obj;
   });
-  return { format: 'exoid-smart-quote', version: 1, exportedAt: nowIso_(), settings: getSettings_(), catalog: catalogRead_(), packages: getPackages_(), quotes: quotes, revisions: revisions };
+  return { format: 'exoid-smart-quote', version: 1, exportedAt: nowIso_(), settings: getSettings_(), catalog: catalogRead_(), packages: getPackages_(), quotes: quotes, revisions: revisions,
+    receipts: receiptsRead_().map(receiptPublic_), statements: allStatements_() };
 }
 function importAll_(user, p) {
   var d = p.data;
@@ -515,6 +635,21 @@ function importAll_(user, p) {
   }
   if (d.revisions && typeof d.revisions === 'object') {
     Object.keys(d.revisions).forEach(function (k) { var m = /^(q_[a-z0-9]{6,40}):(\d+)$/.exec(k); if (m) writeJson_(sheet_('QuoteData'), m[1] + '|' + m[2], d.revisions[k]); });
+  }
+  if (Array.isArray(d.receipts)) {
+    var have = {}; receiptsRead_().forEach(function (x) { have[x.id] = x; });
+    d.receipts.forEach(function (r) {
+      if (!r || !/^r_[a-z0-9]{6,40}$/.test(String(r.id))) return;
+      var x = { id: String(r.id), number: str_(r.number, 40), date: str_(r.date, 10), quoteId: str_(r.quoteId, 60), quoteNumber: str_(r.quoteNumber, 40), client: str_(r.client, 200), project: str_(r.project, 200),
+        amountCents: Math.round(num_(r.amountCents)), method: str_(r.method, 40), reference: str_(r.reference, 80), description: str_(r.description, 200), stageId: str_(r.stageId, 60), stageName: str_(r.stageName, 120),
+        receivedByName: str_(r.receivedByName, 80), receivedByPosition: str_(r.receivedByPosition, 80), notes: str_(r.notes, 1000), status: r.status === 'void' ? 'void' : 'active', voidReason: str_(r.voidReason, 300),
+        createdAt: str_(r.createdAt, 40), createdBy: str_(r.createdBy, 40), updatedAt: str_(r.updatedAt, 40), updatedBy: str_(r.updatedBy, 40), version: num_(r.version) };
+      if (have[x.id]) x.row = have[x.id].row;
+      receiptStore_(x);
+    });
+  }
+  if (d.statements && typeof d.statements === 'object') {
+    Object.keys(d.statements).forEach(function (qid) { if (validId_(qid) && d.statements[qid] && d.statements[qid].quoteId === qid) writeJson_(sheet_('Config'), 'statement:' + qid, d.statements[qid]); });
   }
   log_(user, 'import', Object.keys(d).join(','));
   return true;
@@ -543,7 +678,7 @@ function onOpen() {
 
 function menuSetupSheets() {
   ensureSheets_(true);
-  SpreadsheetApp.getUi().alert('Done. The Quotes, QuoteData, Catalog, Config and Log tabs are ready.\n\nNext: Exoid > Add a user or change a password.');
+  SpreadsheetApp.getUi().alert('Done. The Quotes, QuoteData, Catalog, Config, Receipts and Log tabs are ready.\n\nNext: Exoid > Add a user or change a password.');
 }
 
 function menuUserDialog() {

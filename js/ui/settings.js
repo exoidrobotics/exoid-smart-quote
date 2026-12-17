@@ -105,7 +105,10 @@ export function renderSettings() {
     const types = h('input', { value: (d.projectTypes || []).join(', '), oninput: (e) => { d.projectTypes = e.target.value.split(',').map((x) => x.trim()).filter(Boolean); } });
     return h('div', { class: 'card card-pad grid g2' }, field('Default validity (days)', t(d, 'validityDays', { type: 'number', min: 1 })),
       field('Quote number prefix', t(d, 'quotePrefix'), 'Numbers look like PREFIX-2026-0001'), field('Next quote number', t(d, 'nextNumber', { type: 'number', min: 1 }), 'Issued by the server, so two people never get the same number'),
-      field('Project types (comma separated)', types));
+      field('Receipt number prefix', t(d, 'receiptPrefix', { placeholder: 'AR' }), 'Numbers look like AR-2026-0001'), field('Next receipt number', t(d, 'nextReceiptNumber', { type: 'number', min: 1 }), 'Issued by the server; a number is never reused'),
+      field('Project types (comma separated)', types),
+      h('div', { class: 'span2' }, field('Note printed on every acknowledgement receipt', h('textarea', { rows: 3, value: (s.texts || {}).receiptNote || '', oninput: (e) => { s.texts = s.texts || {}; s.texts.receiptNote = e.target.value; } }),
+        'Optional. Leave blank to print none. Add wording here if your receipts need a legal or tax statement.')));
   }
   function data() {
     return h('div', { class: 'card card-pad stack' },

@@ -57,3 +57,11 @@ packages and settings. Add or change users from the Sheet's Exoid menu.
 
 1. Re-create `_private/` from the owner's copies (never commit it).
 2. Read `docs/PLAN.md` and this file. Run `npm test`.
+
+## Payments: acknowledgement receipts and statements of account (build 2026-12-17.1)
+- New **Payments** page (top bar): *Receipts* tab (list, search, show void, new/edit receipt as a full page, PDF) and *Statements of account* tab (pick a client, set statement date, due date, "bill for" stage, note, extra charges/credits, live preview, PDF).
+- Receipts get a server-assigned number (`AR-2026-0001`; prefix and next number in Settings › Defaults), are never deleted (void with a reason; numbers are never reused). Amount in words is printed.
+- Balances come from the quote's payment schedule; payments are applied to stages in order (first stage first). Void receipts are ignored everywhere.
+- Backend: new `Receipts` tab (created automatically), statements stored in the `Config` tab; included in export/import. **The owner must paste the new `Exoid.gs` and deploy a new version.**
+- The receipt note in Settings is empty by default: no tax/legal wording was assumed. Add it there if receipts need it.
+- Tests: `tests/payments.test.js` (words, ledger, schedule, due-now) and receipt/statement backend tests (35 total).

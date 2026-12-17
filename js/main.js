@@ -8,6 +8,7 @@ import { renderEditor } from './ui/editor.js';
 import { renderCatalog, renderPackages } from './ui/catalog.js';
 import { renderSettings } from './ui/settings.js';
 import { renderFirstRun } from './ui/firstrun.js';
+import { renderPayments } from './ui/payments.js';
 
 export const app = { user: null, settings: null, catalog: [], packages: [], guard: null };
 const root = () => document.getElementById('app');
@@ -33,7 +34,7 @@ function topbar(active) {
       h('a', { href: '#', onclick: async (e) => { e.preventDefault(); if (await confirmBox('Reset demo', 'Delete all demo data in this browser and start again?', 'Reset', true)) { resetDemo(); location.hash = '#/login'; location.reload(); } } }, 'Reset demo')) : null,
     h('header', { class: 'topbar' }, h('div', { class: 'topbar-inner' },
       h('a', { class: 'brand', href: '#/quotes' }, h('img', { src: logoSrc(), alt: 'Exoid Robotics' }), h('span', null, 'Smart Quote')),
-      h('nav', { class: 'nav' }, link('#/quotes', 'Quotes', 'quotes'), link('#/catalog', 'Catalog', 'catalog'), link('#/packages', 'Packages', 'packages'), link('#/settings', 'Settings', 'settings')),
+      h('nav', { class: 'nav' }, link('#/quotes', 'Quotes', 'quotes'), link('#/catalog', 'Catalog', 'catalog'), link('#/payments', 'Payments', 'payments'), link('#/packages', 'Packages', 'packages'), link('#/settings', 'Settings', 'settings')),
       h('div', { class: 'user' }, h('span', { class: 'hide-sm' }, app.user ? app.user.name : ''), h('span', { class: 'small muted', title: 'Version loaded. If this is not the latest, press Ctrl+Shift+R.' }, 'v' + BUILD),
         h('button', { class: 'btn-sm', onclick: async () => { if (app.guard && !(await app.guard())) return; await api.logout().catch(() => {}); app.user = null; location.hash = '#/login'; } }, 'Sign out')))),
   ];
@@ -109,9 +110,10 @@ async function route() {
   if (!session()) { app.user = null; if (hash !== '#/login') { location.hash = '#/login'; return; } return renderLogin(); }
   if (!app.settings) { try { await loadBoot(); } catch (e) { handleError(e); if (!session()) return renderLogin(); return; } }
   if (!app.settings) return renderFirstRun(route);
-  const [, a, b] = hash.split('/');
+  const [, a, b, c] = hash.split('/');
   if (a === 'login') { location.hash = '#/quotes'; return; }
   if (a === 'q') return renderEditor(b === 'new' ? null : b);
+  if (a === 'payments') return renderPayments(b, c);
   if (a === 'catalog') return renderCatalog();
   if (a === 'packages') return renderPackages();
   if (a === 'settings') return renderSettings();
