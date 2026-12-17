@@ -65,3 +65,4 @@ packages and settings. Add or change users from the Sheet's Exoid menu.
 - Backend: new `Receipts` tab (created automatically), statements stored in the `Config` tab; included in export/import. **The owner must paste the new `Exoid.gs` and deploy a new version.**
 - The receipt note in Settings is empty by default: no tax/legal wording was assumed. Add it there if receipts need it.
 - Tests: `tests/payments.test.js` (words, ledger, schedule, due-now) and receipt/statement backend tests (35 total).
+- E-signature (build 2026-12-17.4): each person in Settings › Signatories can draw (or upload) a signature once; it is saved with the settings in the private Sheet and printed above their name on receipts, statements and the quotation documents (Prepared by / Contractor). A "Print it on the PDF" switch on the forms turns it off for a wet-ink copy.

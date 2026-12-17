@@ -3,6 +3,7 @@ import { BUILD } from '../config.js';
 import { api } from '../api.js';
 import { app, page, handleError, silentHash } from '../main.js';
 import { h, mount, field, select, toast, confirmBox, modal, download, uid, clone } from './dom.js';
+import { signaturePad } from './sigpad.js';
 import { calculate, fmtPeso } from '../engine.js';
 import { METHODS, pesoWords, statementModel, stageRemaining, isActive } from '../payments-calc.js';
 
@@ -11,6 +12,20 @@ const fmtD = (iso) => (iso ? new Date(iso + 'T00:00:00').toLocaleDateString('en-
 const toCents = (v) => { const n = parseFloat(String(v).replace(/[₱,\s]/g, '')); return isFinite(n) ? Math.round(n * 100) : 0; };
 const fromCents = (c) => (c ? (c / 100).toFixed(2) : '');
 const quoteLabel = (x) => `${x.number} · ${x.client || '(no client)'}${x.project ? ' · ' + x.project : ''}`;
+
+// E-signature chooser shown under "Received by" / "Prepared by": preview, add/change, and an on/off switch for printing it.
+function sigControl(getPerson, state, onChange) {
+  const box = h('div', { class: 'row' });
+  const draw = () => {
+    const p = getPerson();
+    mount(box, !p ? h('span', { class: 'small muted' }, 'Pick a person to use an e-signature.') : [
+      p.signature ? h('img', { src: p.signature, alt: 'E-signature', style: { height: '40px', background: '#fff', border: '1px solid var(--line)', borderRadius: '6px', padding: '2px 8px' } }) : null,
+      h('button', { class: 'btn-sm', onclick: () => signaturePad({ title: 'E-signature of ' + p.name, existing: p.signature || '', onSave: async (u) => {
+        try { const ns = clone(app.settings); ns.signatories.find((x) => x.id === p.id).signature = u; await api.saveSettings(ns); app.settings = ns; toast('E-signature saved'); onChange(); draw(); } catch (e) { handleError(e); } } }) }, p.signature ? 'Change e-signature' : 'Add e-signature'),
+      p.signature ? h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: state.use, onchange: (e) => { state.use = e.target.checked; } }), 'Print it on the PDF') : null]);
+  };
+  draw(); return { el: box, draw };
+}
 
 const tabs = (active) => h('div', { class: 'tabs' }, h('a', { class: 'btn-tab ' + (active === 'receipts' ? 'active' : ''), href: '#/payments' }, 'Receipts'), h('a', { class: 'btn-tab ' + (active === 'statements' ? 'active' : ''), href: '#/payments/statements' }, 'Statements of account'));
 
@@ -28,11 +43,11 @@ async function showPdf(r) {
   modal({ title: r.name, wide: true, body: h('iframe', { src: url, title: 'PDF preview', style: { width: '100%', height: '72vh', border: '1px solid var(--line)', borderRadius: '8px' } }),
     actions: [{ label: 'Close', onClick: (c) => { c(); URL.revokeObjectURL(url); } }, { label: 'Download', class: 'btn-primary', onClick: () => download(r.name, r.blob) }] });
 }
-async function receiptPdf(receipt) {
+async function receiptPdf(receipt, useSig = true) {
   toast('Preparing PDF…');
   const [quote, all] = await Promise.all([api.getQuote(receipt.quoteId), api.listReceipts(receipt.quoteId)]);
   const { buildReceiptPdf } = await import('../pdf/payments.js?v=' + BUILD);
-  showPdf(await buildReceiptPdf(receipt, quote, calculate(quote).total, all, app.settings));
+  showPdf(await buildReceiptPdf(receipt, quote, calculate(quote).total, all, app.settings, useSig));
 }
 
 // ---------------------------------------------------------------- receipts list
@@ -74,6 +89,7 @@ async function receiptForm(id, presetQuote) {
   const r = existing ? clone(existing) : { quoteId: presetQuote || '', date: today(), amountCents: 0, method: 'Bank transfer', reference: '', description: '', stageId: '', stageName: '', notes: '',
     receivedByName: (sigs[0] || {}).name || '', receivedByPosition: (sigs[0] || {}).position || '' };
   let quote = null, others = [], stages = [], dirty = false, saving = false;
+  const sigState = { use: true };
   const voided = existing && existing.status === 'void', locked = voided;
   const summary = h('div', { class: 'card card-pad stack' }), body = h('div', { class: 'stack' });
   app.guard = async () => !dirty || confirmBox('Unsaved receipt', 'Leave without saving this receipt?', 'Leave', true);
@@ -117,6 +133,7 @@ async function receiptForm(id, presetQuote) {
         field('Payment method', select(METHODS, r.method, (v) => { r.method = v; mark(); }, { disabled: locked })),
         field('Reference no.', t('reference', { placeholder: 'Check no., transfer ref…' })), field('Extra description (optional)', t('description', { placeholder: 'Printed in the receipt sentence' })),
         field('Received by', sigSel), field('Position', t('receivedByPosition')),
+        h('div', { class: 'span2' }, field('E-signature', sigControl(() => sigs.find((p) => p.name === r.receivedByName), sigState, () => { sigs.splice(0, sigs.length, ...app.settings.signatories); }).el)),
         h('div', { class: 'span2' }, field('Notes (printed)', t('notes', { multiline: true, rows: 2 }))))] : null), summary);
     drawSummary();
   }
@@ -129,7 +146,7 @@ async function receiptForm(id, presetQuote) {
     try {
       const out = await api.saveReceipt(r); dirty = false; app.guard = null;
       toast(`Saved ${out.number}`);
-      if (andPdf) { await receiptPdf(out); location.hash = '#/payments/r/' + out.id; if (!id) silentHash('#/payments/r/' + out.id); } else location.hash = '#/payments';
+      if (andPdf) { await receiptPdf(out, sigState.use); location.hash = '#/payments/r/' + out.id; if (!id) silentHash('#/payments/r/' + out.id); } else location.hash = '#/payments';
     } catch (e) { if (e.code === 'conflict') toast(e.message, true); else handleError(e); } finally { saving = false; }
   };
   const voidIt = () => {
@@ -141,7 +158,7 @@ async function receiptForm(id, presetQuote) {
   page('payments', h('div', { class: 'page-head' }, h('div', null, h('a', { href: '#/payments', class: 'small' }, '← All receipts'), h('h1', null, existing ? existing.number : 'New acknowledgement receipt')),
     h('div', { class: 'row' }, existing && !voided ? h('button', { class: 'btn-danger', onclick: voidIt }, 'Void…') : null,
       existing && voided ? h('button', { onclick: async () => { try { await api.voidReceipt(existing.id, existing.version, '', false); toast('Receipt restored'); renderPayments('r', id); } catch (e) { handleError(e); } } }, 'Restore') : null,
-      existing ? h('button', { onclick: () => receiptPdf(existing).catch(handleError) }, 'PDF of saved receipt') : null,
+      existing ? h('button', { onclick: () => receiptPdf(existing, sigState.use).catch(handleError) }, 'PDF of saved receipt') : null,
       locked ? null : h('button', { onclick: () => save(false) }, 'Save'), locked ? null : h('button', { class: 'btn-brand', onclick: () => save(true) }, 'Save & open PDF'))),
     body);
   if (r.quoteId) await pickQuote(r.quoteId); else drawAll();
@@ -181,6 +198,7 @@ async function statementPage(qid) {
   st.extras = (st.extras || []).map((e) => ({ ...e, id: e.id || uid('x') }));
   const view = st.extras.map((e) => ({ id: e.id, date: e.date, description: e.description, credit: e.amount < 0, cents: Math.abs(e.amount) }));
   let dirty = false, saving = false;
+  const sigState = { use: true };
   app.guard = async () => !dirty || confirmBox('Unsaved changes', 'Leave without saving this statement?', 'Leave', true);
   const mark = () => { dirty = true; };
   const model = () => statementModel({ contract: calc.total, stages: calc.payment, receipts, billingStageId: st.billingStageId,
@@ -217,10 +235,12 @@ async function statementPage(qid) {
   };
   const openPdf = async () => {
     if (dirty && !(await save())) return;
-    try { toast('Preparing PDF…'); const { buildStatementPdf } = await import('../pdf/payments.js?v=' + BUILD); showPdf(await buildStatementPdf(model(), payload(), quote, app.settings)); } catch (e) { handleError(e); }
+    try { toast('Preparing PDF…'); const { buildStatementPdf } = await import('../pdf/payments.js?v=' + BUILD); showPdf(await buildStatementPdf(model(), payload(), quote, app.settings, sigState.use)); } catch (e) { handleError(e); }
   };
   const stageSel = select([['', 'Whole balance'], ...calc.payment.map((p) => [p.id, `Up to ${p.name}`])], st.billingStageId, (v) => { st.billingStageId = v; mark(); drawPreview(); });
-  const sigSel = select([['', 'First person in Signatories'], ...sigs.map((p) => [p.id, p.name])], st.preparedBy, (v) => { st.preparedBy = v; mark(); });
+  const signerOf = () => sigs.find((p) => p.id === st.preparedBy) || sigs.find((p) => p.id === quote.preparedBy) || sigs[0];
+  const sc = sigControl(signerOf, sigState, () => { sigs.splice(0, sigs.length, ...app.settings.signatories); });
+  const sigSel = select([['', 'First person in Signatories'], ...sigs.map((p) => [p.id, p.name])], st.preparedBy, (v) => { st.preparedBy = v; mark(); sc.draw(); });
   page('payments', h('div', { class: 'page-head' }, h('div', null, h('a', { href: '#/payments/statements', class: 'small' }, '← All statements'), h('h1', null, 'Statement of account'),
       h('div', { class: 'small muted' }, `${quote.number} · ${quote.client.name || ''}${quote.project.name ? ' · ' + quote.project.name : ''}`)),
     h('div', { class: 'row' }, h('a', { class: 'btn', href: '#/payments/new/' + qid }, '+ Receipt for this client'), h('button', { onclick: save }, 'Save'), h('button', { class: 'btn-brand', onclick: openPdf }, 'Open PDF'))),
@@ -229,6 +249,7 @@ async function statementPage(qid) {
         field('Statement date', h('input', { type: 'date', value: st.statementDate, oninput: (e) => { st.statementDate = e.target.value; mark(); } })),
         field('Payment due date', h('input', { type: 'date', value: st.dueDate || '', oninput: (e) => { st.dueDate = e.target.value; mark(); } })),
         field('Bill for', stageSel, 'Shows the amount due up to that stage'), field('Prepared by', sigSel),
+        h('div', { class: 'span2' }, field('E-signature', sc.el)),
         h('div', { class: 'span2' }, field('Note (printed)', h('textarea', { rows: 3, value: st.note || '', placeholder: 'e.g. Please send the proof of payment to…', oninput: (e) => { st.note = e.target.value; mark(); } }))))),
         h('div', { class: 'card card-pad stack' }, h('h3', null, 'Extra charges and credits'), h('div', { class: 'small muted' }, 'Anything outside the contract price: variation orders, additional items, goodwill credits.'), extrasBox)),
       preview));

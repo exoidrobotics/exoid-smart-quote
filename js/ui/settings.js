@@ -1,5 +1,6 @@
 import { api, isMock } from '../api.js';
 import { app, page, handleError, LOGO } from '../main.js';
+import { signaturePad } from './sigpad.js';
 import { h, mount, field, select, toast, confirmBox, uid, clone, download } from './dom.js';
 
 export function renderSettings() {
@@ -39,7 +40,10 @@ export function renderSettings() {
   function people() {
     const wrap = h('div', { class: 'card card-pad stack' });
     const redraw = () => mount(wrap, h('div', { class: 'small muted' }, 'People who can be chosen as "Prepared by" on a quote. Sign-in user codes are managed from the Google Sheet menu.'),
-      s.signatories.map((p) => h('div', { class: 'grid g2', style: { alignItems: 'end' } }, field('Name', t(p, 'name')), h('div', { class: 'row', style: { flexWrap: 'nowrap' } }, field('Position', t(p, 'position')), rm(s.signatories, p, redraw)))),
+      s.signatories.map((p) => h('div', { class: 'stack', style: { borderBottom: '1px solid var(--line-2)', paddingBottom: '10px' } },
+        h('div', { class: 'grid g2', style: { alignItems: 'end' } }, field('Name', t(p, 'name')), h('div', { class: 'row', style: { flexWrap: 'nowrap' } }, field('Position', t(p, 'position')), rm(s.signatories, p, redraw))),
+        h('div', { class: 'row' }, p.signature ? h('img', { src: p.signature, alt: 'E-signature', style: { height: '44px', background: '#fff', border: '1px solid var(--line)', borderRadius: '6px', padding: '2px 8px' } }) : h('span', { class: 'small muted' }, 'No e-signature yet.'),
+          h('button', { class: 'btn-sm', onclick: () => signaturePad({ title: 'E-signature of ' + (p.name || 'this person'), existing: p.signature || '', onSave: (u) => { p.signature = u; redraw(); toast('E-signature ready. Click "Save settings".'); } }) }, p.signature ? 'Change e-signature' : 'Add e-signature')))),
       h('div', null, h('button', { class: 'btn-sm', onclick: () => { s.signatories.push({ id: uid('sig'), name: '', position: '' }); redraw(); } }, '+ Add person')));
     redraw(); return wrap;
   }

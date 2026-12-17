@@ -80,10 +80,10 @@ function totalsBlock(r, width = 260) {
       layout: { hLineWidth: () => 0, vLineWidth: () => 0, fillColor: () => INK, paddingTop: () => 6, paddingBottom: () => 6, paddingLeft: () => 8, paddingRight: () => 8 }, margin: [0, 4, 0, 0] }] }], margin: [0, 8, 0, 0], unbreakable: true };
 }
 function signatures(c, left = 'Prepared by', signer = c.signer) {
-  const box = (label, name, pos) => ({ width: '*', stack: [{ text: label, fontSize: 7.5, color: GREY }, { text: ' ', margin: [0, 18, 0, 0] },
+  const box = (label, name, pos, img) => ({ width: '*', stack: [{ text: label, fontSize: 7.5, color: GREY }, img ? { image: img, fit: [170, 52], margin: [0, 4, 0, -4] } : { text: ' ', margin: [0, 18, 0, 0] },
     { canvas: [{ type: 'line', x1: 0, y1: 0, x2: 200, y2: 0, lineWidth: 0.6, lineColor: INK }] },
     { text: name || ' ', fontSize: 8.5, bold: true, margin: [0, 3, 0, 0] }, { text: pos, fontSize: 7.5, color: GREY }] });
-  return { columns: [box(left, signer.name, `${signer.position ? signer.position + ', ' : ''}${c.s.company.name}`), box('Conforme', c.conforme.name, `${c.conforme.title} · Date: ____________`)], margin: [0, 26, 0, 0], unbreakable: true };
+  return { columns: [box(left, signer.name, `${signer.position ? signer.position + ', ' : ''}${c.s.company.name}`, signer.signature), box('Conforme', c.conforme.name, `${c.conforme.title} · Date: ____________`)], margin: [0, 26, 0, 0], unbreakable: true };
 }
 const sectionLabel = (t) => ({ text: t.toUpperCase(), bold: true, fontSize: 8, color: ORANGE, characterSpacing: 0.4, margin: [0, 12, 0, 4] });
 
